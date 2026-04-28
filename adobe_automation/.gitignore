@@ -1,0 +1,40 @@
+# ── Credentials & secrets ────────────────────────────────────
+.env
+client_json.json
+service_account.json
+token.json
+*.p12
+*.pem
+
+# ── Downloads & output ───────────────────────────────────────
+downloads/
+*.jpeg
+*.jpg
+*.png
+*.gif
+*.webp
+
+# ── Session state ────────────────────────────────────────────
+.session_state.json
+
+# ── Python ───────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+env/
+*.egg-info/
+dist/
+build/
+
+# ── IDE ──────────────────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# ── OS ───────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+models/
