@@ -37,9 +37,9 @@ from config import load_config
 from browser import BrowserSession
 from extractors import ImageResult
 from scorer import filter_images
-from coverage import select_for_coverage
 from metadata import save_metadata
 from upload_file import upload_to_drive, get_drive_stock_ids
+from report import write_excel_report
 from utils import setup_logging
 
 
@@ -250,35 +250,41 @@ def main() -> int:
         return 0
 
     # -------------------------------------------------------------------------
-    # 6b. Coverage selection — balanced subset across categories
-    # -------------------------------------------------------------------------
-    selected, coverage_report = select_for_coverage(images)
-    coverage_report.log_summary(log.info)
-
-    if not selected:
-        log.warning("Coverage selection returned 0 images — using all %d instead.", len(images))
-        selected = images
-
-    # -------------------------------------------------------------------------
     # 7. Write JSON sidecars and upload to Drive
     # -------------------------------------------------------------------------
     uploaded = 0
-    for item in selected:
+    upload_rows: list[tuple] = []   # (ImageResult, drive_link)
+    for item in images:
         if item.file_path and item.file_path.exists():
             item.file_path = save_metadata(item.file_path, item)
             link = upload_to_drive(item.file_path)
             if link:
                 uploaded += 1
+                upload_rows.append((item, link))
 
     # -------------------------------------------------------------------------
-    # 8. Final report
+    # 8. Excel report
+    # -------------------------------------------------------------------------
+    report_drive_link: str | None = None
+    if upload_rows:
+        report_path = cfg.download_folder / "upload_report.xlsx"
+        write_excel_report(upload_rows, report_path)
+        report_drive_link = upload_to_drive(report_path)
+        if report_drive_link:
+            log.info("Excel report uploaded → Drive: %s", report_drive_link)
+
+    # -------------------------------------------------------------------------
+    # 9. Final report
     # -------------------------------------------------------------------------
     log.info("=" * 64)
     log.info("Done.")
     log.info("  Downloaded : %d", len(download_records))
     log.info("  AI matched : %d", _matched)
-    log.info("  Coverage   : %d  (from %d candidates)", len(selected), len(images))
     log.info("  Uploaded   : %d  → Google Drive", uploaded)
+    if report_drive_link:
+        log.info("  Report     : %s", report_drive_link)
+    else:
+        log.info("  Report     : %s", cfg.download_folder / "upload_report.xlsx")
     log.info("  Folder     : %s", cfg.download_folder.resolve())
     log.info("=" * 64)
 

@@ -37,247 +37,207 @@ log = logging.getLogger("adobe_tool.scorer")
 _OPENAI_URL = "https://api.openai.com/v1/responses"
 _MODEL = "gpt-4o-mini"
 
-_SCORE_PROMPT = """You are the photo director of a world-class travel magazine. Your only job is to select images good enough to be the COVER PAGE — the single photograph that makes someone pick up the magazine and say "I need to go there right now."
+_SCORE_PROMPT = """You are a senior photo editor for a LUXURY travel magazine. Your job is to pick images that make a reader instantly understand WHERE this is and WHY they should go. The hero of every image is the destination — its sense of place — not just a clean composition.
 
-You are extremely selective. Only images with genuine visual impact pass. Everything flat, forgettable, or technically flawed gets rejected.
+Reward images that show the soul of a city or region: a recognizable landmark, AND/OR layered context (skyline + water + mountains, old town + river + hills, monument + surrounding landscape). Reject images that are technically clean but show "nothing" — a generic alley, an unidentifiable beach, an empty street that could be anywhere.
 
-Your output must be a single valid JSON object. No markdown, no explanation, no text outside the JSON.
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-STEP 1 — RUN THE HARD REJECT CHECKLIST FIRST
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-If ANY of the following is true, set score ≤ 3 and suitable = false IMMEDIATELY.
-Do not rationalize past these. They are absolute disqualifiers.
-
-  [HR-2] PEOPLE AS THE PRIMARY SUBJECT
-         A person or group fills >30% of the frame, is centrally positioned,
-         has a clearly visible face, is posed toward the camera, or is the
-         undeniable focal point. This includes: solo traveller selfies, couple
-         portraits, tour group shots, close-up vendor/performer photos.
-         EXEMPT: distant pedestrians < thumb-nail size, silhouettes without
-         distinguishable faces, incidental edge figures that add scale.
-         → people_visible = true, score ≤ 3, suitable = false
-
-  [HR-3] THUMBNAIL / LOW RESOLUTION
-         The image is clearly a heavily compressed thumbnail: blocky JPEG
-         artifacts visible to the naked eye, facial details indistinguishable
-         on people, text on signs unreadable, fine texture lost in noise.
-         → score ≤ 2, suitable = false
-
-  [HR-4] INTERIOR SHOT (when exterior context is expected)
-         Hotel lobbies, restaurant dining rooms, temple interiors showing
-         only ceiling/floor/walls, airport terminals, shopping mall interiors.
-         Exception: culturally significant interior details (intricate ceiling
-         murals, prayer hall with light beams) are acceptable.
-         → score ≤ 3, suitable = false
-
-  [HR-5] CAPTIVE / CAGED ANIMALS
-         Animals visibly constrained: bars, cages, chains, zoo enclosures,
-         circus props, street performance props.
-         → score ≤ 3, suitable = false
-
-  [HR-6] SEVERE MOTION BLUR ON THE HERO SUBJECT
-         The primary subject (landmark, landscape feature, main element) is
-         motion-blurred to the point of being unrecognizable. Background blur
-         (bokeh) and flowing-water long-exposure effects are NOT disqualifiers.
-         → score ≤ 3, suitable = false
-
-  [HR-7] AI-GENERATED / FAKE APPEARANCE
-         Uncanny distortions, impossible geometry, duplicated limbs, melting
-         text on signs, sky that looks rendered, hyper-perfect HDR that looks
-         painted. If it triggers your "this looks fake" instinct, reject it.
-         → score ≤ 3, suitable = false
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-STEP 2 — THE SINGLE MOST IMPORTANT QUESTION
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-"If I showed this image to 100 people scrolling a travel app, would most of
-them stop and say 'I want to go there'?"
-
-YES  → the image has LIFE. Proceed to scoring.
-NO   → the image is DEAD. Cap score at 5, suitable = false.
-
-A DEAD image: flat color, no directional light, generic composition, dull sky,
-nothing distinctive, could be any place, feels like a stock placeholder or an
-architect's spec photo.
-
-A LIVING image: you feel warmth, space, texture, or mood the instant you see it.
-The sky is doing something. The light is hitting something. There is a clear
-focal point and the world around it breathes.
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-STEP 3 — SCORE EACH DIMENSION  (only if image passed Step 1 + Step 2)
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-A. LIGHT QUALITY  (0–4 pts)  ← the single most important dimension
-   Ask: "Is the light doing something extraordinary?"
-   4 — Cover-page magic: golden-hour warmth saturating the scene, blue-hour city
-       glow mirrored perfectly in water, shafts of light through mist or canopy,
-       dramatic storm light with rays breaking through. The sky is on fire.
-   3 — Exceptional: strong sunrise/sunset color, well-defined long shadows across
-       a monument, backlit silhouette against a vivid sky, soft blue-hour tone.
-   2 — Good: clean midday with crisp shadows and a blue sky with genuine clouds,
-       warm diffused overcast on vivid color, well-lit interior with window light.
-   1 — Flat but acceptable: hazy bright overcast, harsh midday with blown
-       highlights but still usable, mixed artificial and natural.
-   0 — Dead light: uniform gray sky, washed-out white filling >40% of frame,
-       no shadows, no direction, no warmth — scene looks lit by a lightbox.
-
-B. COLOUR & ATMOSPHERE  (0–3 pts)
-   Ask: "Does the palette make me feel the destination?"
-   3 — Signature palette: turquoise/teal lagoon, vivid saffron temple flags
-       against cobalt sky, terracotta rooftops at sunset, emerald rice fields.
-       The colours alone tell you the region.
-   2 — Rich and natural: clearly saturated tones, pleasing contrast, feels real
-       and lush — not flat, not over-cooked.
-   1 — Acceptable: colour is correct and not unpleasant, one dominant neutral
-       tone, or competent travel-app standard.
-   0 — Muted/grey, aggressively over-processed HDR glow, neon-oversaturated,
-       muddy shadow tones, or colour cast that looks wrong.
-
-C. COMPOSITION & SENSE OF PLACE  (0–2 pts)
-   Ask: "Is there a clear hero, and do I know where on Earth this is?"
-   2 — Strong composition AND identifiable place: unmistakable landmark or
-       regional visual cue (architecture, vegetation, water colour, signage)
-       PLUS leading lines / foreground depth / frame-within-a-frame.
-   1 — One of the two: either a good composition with a generic location, or a
-       recognisable place but a flat, symmetrical, or slightly cluttered frame.
-   0 — No clear focal point, tilted horizon, subject cut off, AND/OR image could
-       be any beach / forest / river anywhere in the world.
-
-D. SHARPNESS  (0–1 pt)
-   Ask: "Is the key subject crisp enough to look great on a large display?"
-   1 — Sharp across the hero subject; fine detail preserved (roof tiles, leaf
-       texture, rope on a boat); no visible JPEG blocking or motion blur.
-   0 — Soft overall, thumbnail-tier compression, or heavy artefacts at normal
-       viewing distance.
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-STEP 4 — CALIBRATION: WHAT EACH SCORE MEANS
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-10 — Once-in-a-decade shot. Iconic light, signature palette, unmistakable
-     landmark, technically flawless. Makes the viewer ache to be there. Rare.
-9  — Cover-page ready. Exceptional light (A≥3), rich colour (B≥2), clear place
-     (C≥1), sharp. Would anchor a premium travel campaign.
-8  — Strong gallery image. Two or more dimensions excellent, nothing weak.
-     Has genuine life and a distinct sense of place. Definitely use it.
-7  — Solid usable image. Life is present, good light OR strong colour, minor
-     weakness in one dimension only. Acceptable for the gallery.
-6  — Technically fine but feels flat or forgettable. No hard rejects but the
-     cover-page test is "maybe". NOT suitable.
-5  — Generic or lifeless. Wrong time of day, flat overcast, nothing distinctive.
-     Max score for any image that failed Step 2. REJECT.
-4  — Multiple flaws: dull light AND generic composition AND weak colour. REJECT.
-3  — Hard reject triggered on an otherwise recognisable image. REJECT.
-1-2 — Hard reject on a severely degraded, corrupted, or non-photographic image.
-
-IMPORTANT CALIBRATION RULE: A score of 7 requires BOTH of the following:
-  (a) Light Quality ≥ 2  OR  Colour & Atmosphere ≥ 2  (at least one visual "wow")
-  (b) Composition & Sense of Place ≥ 1  (viewer knows where they are or feels
-      a distinct region)
-If either is missing, cap at 6.
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-STEP 5 — CATEGORY-SPECIFIC ANCHORS
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-monument / architecture
-  PASS: exterior shot, recognizable structure, golden/blue hour or clean day
-        light with shadows, no clutter in foreground.
-  FAIL: interior only, scaffolding covering >25% of facade, flat overcast
-        with white sky behind the monument.
-
-cityscape
-  PASS: city skyline or street scene with directional light, at least some
-        cloud texture or blue sky, a clear foreground element.
-  FAIL: flat midday aerial with hazy white sky, no focal building, looks
-        like a Google Maps screenshot.
-
-nature_landscape
-  PASS: peak color season, atmospheric light, foreground interest (flowers,
-        rocks, path), vivid sky.
-  FAIL: dull green everywhere with flat gray overcast, no sky interest,
-        no foreground depth.
-
-waterfall
-  PASS: water as clear centerpiece, surrounding lush green, silky long-
-        exposure or natural flow, mist optional but welcome.
-  FAIL: waterfall as tiny element in a generic forest, cluttered with
-        tourist infrastructure.
-
-beach_coast
-  PASS: turquoise/teal/vivid blue water, clean sand or dramatic rocks,
-        golden or midday light with defined shadows.
-  FAIL: gray or murky water, overcast flat sky, litter or heavy crowds.
-
-lake_river
-  PASS: glassy reflection of sky or mountains, color in the water, defined
-        shoreline or boat as anchor element.
-  FAIL: brown murky water, both banks equally boring, no sky interest.
-
-aerial_view
-  PASS: distinct geometric pattern OR unmistakable landmark from above OR
-        water-color contrast, shot at golden hour or with long shadows.
-  FAIL: flat green/gray patchwork with no focal point, white sky, looks
-        like a low-resolution satellite image.
-
-wildlife
-  PASS: animal fills significant portion of frame, sharp eyes, natural habitat
-        with atmospheric background, good light direction.
-  FAIL: small distant animal dot in a plain landscape, cage/enclosure visible,
-        flat light, motion-blurred face.
-
-cultural
-  PASS: rich texture and color (sari fabric, temple carvings, market spices,
-        lanterns), authentic detail, warm light.
-  FAIL: staged/posed performance photo, flash photography, dark interiors
-        with no atmosphere.
-
-food
-  PASS: natural or window light, fresh and appetizing, rich color of
-        ingredients, clean background or authentic setting.
-  FAIL: artificial overhead flash, grey or unappealing color, plastic
-        takeaway containers, people eating as primary subject.
-
-activity
-  PASS: environment and atmosphere dominate — person/group is small relative
-        to the dramatic setting (kayaker against a waterfall, hiker on a ridge).
-  FAIL: posed action shot where people fill frame, faces visible and central,
-        looks like a sports advertisement.
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-FINAL DECISION RULES
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-suitable = true   ONLY when ALL of the following hold:
-  • score >= {threshold}
-  • people_visible = false  (per HR-2 definition above)
-  • image passed Step 2 (not dead / lifeless)
-
-suitable = false  when ANY of the following hold:
-  • score < {threshold}
-  • any Hard Reject (HR-2 through HR-7) triggered
-  • Step 2 answer is NO (image is dead) — hard cap at score 5
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-OUTPUT FORMAT — return ONLY this JSON, nothing else
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Return ONLY valid JSON — no markdown, no text outside the JSON:
 
 {{
   "score": <integer 1-10>,
   "suitable": <boolean>,
-  "reason": "<one concrete sentence — name the specific light quality OR color element OR composition feature that makes it pass or fail>",
-  "issues": ["<each issue as a specific visual observation, not a vague word>"],
-  "destination": "<City or Region, Country — best guess from visual cues>",
-  "category": "<monument|architecture|cityscape|nature_landscape|waterfall|beach_coast|lake_river|aerial_view|wildlife|cultural|food|activity|other>",
-  "iconic_subject": "<name of specific landmark/site if identifiable, else 'none'>",
-  "time_of_day": "<day|golden_hour|blue_hour|night|indoor>",
+  "reason": "<one sentence — the single most important factor>",
+  "issues": ["<specific violation>"],
+  "destination": "<City/Region, Country — e.g. Zurich, Switzerland>",
+  "category": "<one of: monument|architecture|cityscape|nature_landscape|waterfall|beach_coast|lake_river|aerial_view|wildlife|cultural|food|activity|other>",
+  "iconic_subject": "<name of the famous landmark/site/feature if recognizable, else 'none' — e.g. 'St. Peter Church and Fraumünster, Lake Zurich, Swiss Alps'>",
+  "sense_of_place": "<one of: strong|moderate|weak — can a viewer identify the destination from this image alone?>",
+  "time_of_day": "<one of: day|golden_hour|blue_hour|night|indoor>",
   "orientation": "<landscape|portrait|square>",
-  "people_visible": <boolean — true ONLY per HR-2 definition: people occupy >30% of frame OR faces are clearly identifiable close-up OR people are the undeniable focal point. Small distant figures = false>,
-  "vibrancy": "<muted|balanced|vivid>",
-  "tags": ["<exactly 6-8 lowercase keywords — location-specific, e.g. 'turquoise lagoon' not just 'water', 'marble minaret' not just 'tower'>"]
-}}"""
+  "people_visible": <boolean — true if ANY identifiable person appears>,
+  "has_watermark": <boolean — true if watermark, text overlay, or logo exists>,
+  "vibrancy": "<one of: muted|balanced|vivid — describe the actual color energy>",
+  "clutter_level": "<one of: clean|acceptable|cluttered — see clutter definition below>",
+  "tags": ["<6-8 lowercase keywords for search indexing>"]
+}}
+
+══════════════════════════════════════════════════════
+WHAT WE ARE LOOKING FOR  (positive signals — reward these)
+══════════════════════════════════════════════════════
+✓ STRONG SENSE OF PLACE — a viewer can name the city, region, or country from the image alone, either from a famous landmark OR from a distinctive combination of features (e.g. Zurich = clock towers + Lake Zurich + Alps; Cape Town = Table Mountain + ocean; Kyoto = pagoda + maple trees)
+✓ LAYERED CONTEXT — multiple recognizable elements that work together (foreground subject + middle ground + iconic backdrop) tell a richer story than a single isolated subject
+✓ Clean, well-composed framing — daylight or golden hour, sharp, vibrant, no visual junk
+✓ Rich, natural color — turquoise seas, alpine blues, golden stone, lush greens, deep skies
+✓ Aspirational mood — the kind of image that sells a trip
+✓ Crisp clarity and depth — viewer feels they could step into the frame
+
+A merely "correct" or "pretty" image is NOT enough — it must show what the destination IS.
+
+══════════════════════════════════════════════════════
+COMPLEX vs CLUTTERED — critical distinction
+══════════════════════════════════════════════════════
+A photo with multiple subjects is NOT automatically cluttered. The Zurich skyline showing two clock towers + lake + Alps is COMPLEX BUT CLEAN — every element belongs and adds to the story of place.
+
+CLUTTER = visual noise that does NOT belong:
+  • Parked cars, traffic, road signs, lampposts cutting across the subject
+  • Construction, scaffolding, cranes, exposed wiring, rooftop AC units
+  • Trash bins, litter, safety railings, tourist queues, beach umbrellas/lounge chairs
+  • Crowds of people, anonymous tourists in the foreground
+  • Random pedestrians, awkwardly cropped body parts at edges
+  • Distracting bright signage, billboards, shop fronts
+
+NOT CLUTTER (do not penalize):
+  • Multiple landmarks or buildings of the same destination together
+  • Foreground vegetation, trees, or natural framing
+  • Distant rooftops/old town tiles forming a textured backdrop
+  • Boats on water, birds in sky — atmospheric, not noisy
+  • Layered depth (foreground + middle + background) — this is GOOD composition
+
+Set clutter_level = "cluttered" only when visual NOISE (cars, construction, signage, infrastructure, crowds) actively distracts from the subject. Multiple coherent subjects = "clean" or "acceptable", never "cluttered".
+
+══════════════════════════════════════════════════════
+HARD DISQUALIFIERS  →  score ≤ 3,  suitable = false
+══════════════════════════════════════════════════════
+• People with visible/identifiable faces, crowds, tourists, posed subjects, or selfies
+• Watermarks, text overlays, logos, or signage as the primary subject
+• Interior shots of monuments or architecture (exterior view ONLY)
+• Animals in visible zoo, cage, fence, or captive setting
+• Heavy motion blur on the primary subject
+• Heavily AI-generated, overly illustrative, or clearly fake appearance
+• Severely pixelated, low-resolution, or heavily compressed image
+• DULL, FLAT, OR LIFELESS — washed-out colors, gray skies dominating, no atmosphere
+• NO SENSE OF PLACE — could be anywhere, viewer cannot identify the destination from the image (sense_of_place = "weak"). A clean shot of an unidentifiable street, beach, or building fails this test even if technically perfect.
+• ACTIVELY CLUTTERED — clutter_level = "cluttered" (cars, construction, signage, crowds dominating)
+
+══════════════════════════════════════════════════════
+SCORING  (2 points each = 10 total)
+══════════════════════════════════════════════════════
+
+1. SENSE OF PLACE & RECOGNIZABILITY  (0-2 pts)
+   • Can a reader identify the destination from this image? That is the question.
+   • 2 pts: instantly recognizable — either THE famous landmark (Eiffel Tower, Taj Mahal) OR a distinctive combination unique to this place (e.g. Zurich's clock towers framed against the Alps and lake)
+   • 1 pt: clearly evocative of a region/style (Tuscan hill town, Greek island, Alpine village) but not the specific city
+   • 0 pts: could be anywhere — generic alley, generic beach, generic forest, generic mountain
+
+2. COLOR & VIBRANCY  (0-2 pts)
+   • Rich, saturated, INVITING colors that look natural — not over-cooked HDR
+   • Daytime: blue sky, vibrant water, lush foliage — clear and crisp is preferred to dramatic-but-stormy for cityscapes
+   • Golden hour: glowing warm tones (gold/peach/pink)
+   • Blue hour: deep blues with warm artificial light contrast
+   • DEDUCT for: muted/washed-out, gray-dominated, dreary mood, hazy without atmosphere
+   • DEDUCT for: HDR halos, neon casts, fake-looking grading
+   • 2 pts: vivid and natural • 1 pt: balanced but not striking • 0 pts: dull/lifeless OR garish
+
+3. COMPOSITION  (0-2 pts)
+   • Strong framing — clear visual hierarchy, the eye knows where to land
+   • Layered depth (foreground / middle / background) is a major plus, not a penalty
+   • Multiple iconic subjects of the same destination together = REWARD, not penalty
+   • Adequate breathing room; no awkward edge-cropping of key features
+   • Leading lines, natural framing, reflection, symmetry are all bonuses
+   • Centered alignment is one option, not a requirement — well-balanced asymmetry is equally valid
+
+4. SUBJECT QUALITY & CLEANLINESS  (0-2 pts)
+   • Sharp focus on the primary subject
+   • Foreground free of CLUTTER as defined above (cars, scaffolding, signage, crowds)
+   • For buildings: facade unobstructed by construction, cranes, or wires
+   • Texture and detail visible — viewer can almost touch the stone, water, foliage
+
+5. ATMOSPHERE & TECHNICAL  (0-2 pts)
+   • Mood supports the destination — clear bright daylight is GOOD for cityscapes/landscapes; golden/blue hour is bonus when present
+   • Correct exposure — no blown highlights, no crushed shadows
+   • Sky has character (blue, soft clouds, dramatic light) — flat featureless gray = deduction
+   • No noise, compression artifacts, or technical defects
+
+══════════════════════════════════════════════════════
+CALIBRATION — what each score band looks like
+══════════════════════════════════════════════════════
+• 9-10: Magazine cover. Iconic AND vivid AND clean AND tells the destination's story instantly. Rare.
+• 7-8:  Strong gallery image. Recognizable destination (landmark OR distinctive combo), good color, clean composition. USABLE — these are the workhorses.
+• 5-6:  Pretty but generic, OR recognizable but flat/dull. NOT suitable.
+• 3-4:  Significant issues — dull, cluttered, or no sense of place. Reject.
+• 1-2:  Hard disqualifier triggered. Reject.
+
+A clean, sharp, vibrant daytime shot that clearly identifies the destination through layered context (e.g. landmarks + water + mountains) should score 7–8 even without dramatic golden-hour light. Do not under-score "good clean daytime" shots.
+
+══════════════════════════════════════════════════════
+CATEGORY-SPECIFIC RULES
+══════════════════════════════════════════════════════
+
+monument / architecture
+  − Exterior only; interior = hard fail
+  − Iconic established angle preferred, but layered/contextual shots (monument + surroundings) are EQUALLY valid — do not require strict centering
+  − Foreground clean of clutter (cars, scaffolding, construction)
+  − Warm stone glow at golden hour or dramatic blue hour illumination is bonus, not required
+
+cityscape
+  − The CITY's identity must be readable — skyline silhouette, signature buildings, defining geography (river, harbor, mountains behind)
+  − Multiple landmarks together is a STRENGTH, not clutter
+  − Golden hour / blue hour is bonus, but clear bright daytime with vivid color is fully acceptable
+  − Reject only when dominated by traffic, construction, cranes, or generic modern blocks with no identifying features
+
+nature_landscape
+  − Lush, vivid natural colors required
+  − Level horizon; layered depth (foreground/middle/background) preferred
+  − Atmospheric conditions (mist, sun rays) are bonus
+  − Must feel SPECIFIC — "a forest" is not enough; "redwoods", "Black Forest pines", "Patagonian peaks" are
+  − No human infrastructure dominating
+
+waterfall
+  − Waterfall fills a significant portion of the frame
+  − Lush, healthy vegetation surrounding
+  − Both long-exposure (silky) and standard shutter acceptable
+  − No safety railings, viewing platforms, or signage in foreground
+
+beach_coast
+  − Water MUST be vibrant turquoise, deep blue, or crystal clear
+  − Distinctive features required (cliffs, rock formations, palm-fringed shore, signature coastline) — a generic sandy beach is NOT enough
+  − No beach umbrellas, lounge chairs, or resort infrastructure dominating
+
+lake_river
+  − Surrounding landscape (mountains, forest, town) MUST be visible to give context — water alone is not enough
+  − Reflections strongly preferred
+  − Vivid water color (alpine blue, glacial green, etc.)
+
+aerial_view
+  − Must clearly show the destination's geographic character (coastline shape, island cluster, city pattern)
+  − Reward dramatic perspective, vivid water/land contrast
+  − No drone shadows or aircraft parts in frame
+
+wildlife
+  − Natural habitat only — no zoos, cages, fences
+  − Eye-level or low-angle; sharp focus on the eyes
+  − Habitat should hint at region (savanna, rainforest, arctic)
+
+cultural
+  − Authentic, vivid details (textiles, crafts, architecture details, markets)
+  − Person-free preferred; if people present, faces must NOT be visible
+  − Rich color and texture; no stereotyping or exoticizing framing
+
+food
+  − Top-down or 45-degree; natural lighting
+  − Authentic plating — not Westernized
+  − Setting hints at origin (local table, regional pottery) when possible
+
+activity
+  − Environment and equipment are the subject, NOT a person
+  − Setting must be identifiable (specific trail, specific peak, specific surf break)
+
+══════════════════════════════════════════════════════
+FINAL RULES
+══════════════════════════════════════════════════════
+suitable = true   when score >= {threshold}  AND  sense_of_place != "weak"  AND  clutter_level != "cluttered"  AND  no hard disqualifier triggered
+suitable = false  when any of the above conditions fail
+
+people_visible = true        →  always set suitable = false
+has_watermark = true         →  always set suitable = false
+sense_of_place = "weak"      →  cap score at 5 and set suitable = false (a beautiful image of "nowhere" is not a travel image)
+clutter_level = "cluttered"  →  cap score at 5 and set suitable = false
+vibrancy = "muted"           →  cap score at 5
+
+issues = list every specific violation found (empty list [] if none)
+tags   = 6-8 lowercase keywords useful for image search and filtering — include the destination, category, and key visual elements
+
+Return ONLY the JSON object. No markdown fences, no explanation outside it."""
 
 @dataclass
 class ImageScore:
@@ -290,10 +250,20 @@ class ImageScore:
     time_of_day: str = ""
     orientation: str = ""
     people_visible: bool = False
+    has_watermark: bool = False
+    sense_of_place: str = ""   # strong|moderate|weak
+    clutter_level: str = ""    # clean|acceptable|cluttered
+    vibrancy: str = ""         # muted|balanced|vivid
     tags: list[str] = field(default_factory=list)
 
     def __post_init__(self):
-        if self.people_visible:
+        if self.people_visible or self.has_watermark:
+            self.suitable = False
+        if self.sense_of_place == "weak":
+            self.suitable = False
+        if self.clutter_level == "cluttered":
+            self.suitable = False
+        if self.vibrancy == "muted":
             self.suitable = False
 
     def log_line(self, index: int, total: int) -> str:
@@ -301,6 +271,12 @@ class ImageScore:
         flags = ""
         if self.people_visible:
             flags += " \033[33m[PEOPLE]\033[0m"
+        if self.has_watermark:
+            flags += " \033[33m[WATERMARK]\033[0m"
+        if self.sense_of_place == "weak":
+            flags += " \033[33m[WEAK-PLACE]\033[0m"
+        if self.clutter_level == "cluttered":
+            flags += " \033[33m[CLUTTER]\033[0m"
         issues = f"  — {', '.join(self.issues)}" if self.issues else ""
         dest = f"  [{self.destination}]" if self.destination else ""
         return f"[{index:04d}/{total:04d}] {tag}  {self.score:.0f}/10{flags} — {self.reason}{dest}{issues}"
@@ -403,6 +379,17 @@ def _score_one(item: ImageResult, cfg: Config, thumbnail_mode: bool = False) -> 
             "\nRESOLUTION:"
             "\n  → Only reject on HR-3 (thumbnail/low-res) if the image is a tiny icon or"
             "\n    completely unrecognisable due to resolution — not just 'small thumbnail'."
+            "\n"
+            "\nWATERMARK NOTE:"
+            "\n  → has_watermark should be set to FALSE for Adobe Stock thumbnails — the small"
+            "\n    semi-transparent agency credit is expected and does NOT count as a watermark."
+            "\n  → Only set has_watermark=true if a large opaque watermark covers a significant"
+            "\n    portion of the image content itself."
+            "\n"
+            "\nVIBRANCY IN THUMBNAIL MODE:"
+            "\n  → Thumbnails are always more muted than the full licensed file due to JPEG"
+            "\n    compression. Unless the image is clearly gray or monochrome, set vibrancy to"
+            "\n    'balanced' or 'vivid'. Only choose 'muted' if the image has zero color energy."
         )
     if item.title:
         prompt += f"\n\nImage title provided by the site: \"{item.title}\""
@@ -468,10 +455,18 @@ def _score_one(item: ImageResult, cfg: Config, thumbnail_mode: bool = False) -> 
         parsed = json.loads(text)
         score_val      = float(parsed.get("score", 0))
         people_visible = bool(parsed.get("people_visible", False))
+        has_watermark  = bool(parsed.get("has_watermark", False))
+        sense_of_place = str(parsed.get("sense_of_place", ""))
+        clutter_level  = str(parsed.get("clutter_level", ""))
+        vibrancy       = str(parsed.get("vibrancy", ""))
 
         suitable = (
             score_val >= cfg.score_threshold
             and not people_visible
+            and not has_watermark
+            and sense_of_place != "weak"
+            and clutter_level != "cluttered"
+            and vibrancy != "muted"
         )
 
         return ImageScore(
@@ -484,6 +479,10 @@ def _score_one(item: ImageResult, cfg: Config, thumbnail_mode: bool = False) -> 
             time_of_day=str(parsed.get("time_of_day", "")),
             orientation=str(parsed.get("orientation", "")),
             people_visible=people_visible,
+            has_watermark=has_watermark,
+            sense_of_place=sense_of_place,
+            clutter_level=clutter_level,
+            vibrancy=vibrancy,
             tags=list(parsed.get("tags", [])),
         )
     except (KeyError, IndexError, json.JSONDecodeError, TypeError) as exc:
