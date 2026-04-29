@@ -1,0 +1,226 @@
+16:41:57  INFO      adobe_tool.main  ================================================================
+16:41:57  INFO      adobe_tool.main  Adobe Stock Image Tool
+16:41:57  INFO      adobe_tool.main    URL    : https://stock.adobe.com/in
+16:41:57  INFO      adobe_tool.main    Query  : dubai,dubai beach
+16:41:57  INFO      adobe_tool.main    Limit  : 50 images
+16:41:57  INFO      adobe_tool.main    Folder : downloads
+16:41:57  INFO      adobe_tool.main    Login  : yes
+16:41:57  INFO      adobe_tool.main  ================================================================
+16:41:58  INFO      adobe_tool.gdrive  Drive pre-check: 0 stock IDs already in Drive — will skip these
+16:41:58  INFO      adobe_tool.browser  Launching Chromium (headless=False)
+16:42:00  INFO      adobe_tool.browser  Restoring session from .session_state.json
+16:42:01  INFO      adobe_tool.browser  Navigating to https://stock.adobe.com/in
+16:42:20  INFO      adobe_tool.browser  Page loaded: Stock Photos, Images, Videos & AI Editing Tools | Adobe Stock
+16:42:23  INFO      adobe_tool.browser  Attempting login with provided credentials...
+16:42:33  WARNING   adobe_tool.browser  Sign-in button not found — page may not require login
+16:42:34  INFO      adobe_tool.browser  Session saved → .session_state.json
+16:42:35  INFO      adobe_tool.browser  Searching for: 'dubai,dubai beach'
+16:42:39  INFO      adobe_tool.browser  Search submitted
+16:42:43  INFO      adobe_tool.browser  Waiting for results to render...
+16:43:19  INFO      adobe_tool.browser  Results visible
+16:43:20  INFO      adobe_tool.browser  Download state: 0 IDs on disk, 0 IDs in Drive (0 unique total)
+16:43:20  INFO      adobe_tool.browser  Scrolling (stop after 3 consecutive empty scrolls)...
+16:43:34  INFO      adobe_tool.browser  Scroll 1 — 55 new images loaded (total in DOM: 194, stale=0/3)
+16:43:47  INFO      adobe_tool.browser  Scroll 2 — 0 new images loaded (total in DOM: 194, stale=1/3)
+16:43:59  INFO      adobe_tool.browser  Scroll 3 — 0 new images loaded (total in DOM: 194, stale=2/3)
+16:44:11  INFO      adobe_tool.browser  Scroll 4 — 0 new images loaded (total in DOM: 194, stale=3/3)
+16:44:11  INFO      adobe_tool.browser  No new images after 3 consecutive scrolls — page fully loaded
+16:44:13  INFO      adobe_tool.browser  Scrolling complete
+16:44:30  INFO      adobe_tool.browser  collect_page_image_metas: 85 unique candidates (from 115 total on page)
+16:44:30  INFO      adobe_tool.scorer  AI scoring 85 images  (model=gpt-4o-mini  threshold=6/10  workers=5)
+16:44:35  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:44:35  INFO      adobe_tool.scorer  [0001/0085] [32mPASS[0m  8/10 — The image clearly captures the iconic Dubai Marina skyline with layered context including beach and water, creating a strong sense of place.  [Dubai, United Arab Emirates]
+16:44:36  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:44:36  INFO      adobe_tool.scorer  [0002/0085] [32mPASS[0m  8/10 — The image prominently features the iconic skyline of Dubai, including the Ferris Wheel and structured beaches, creating a vivid sense of place.  [Dubai, UAE]
+16:44:36  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:44:36  INFO      adobe_tool.scorer  [0003/0085] [32mPASS[0m  8/10 — The image showcases the iconic Dubai Marina skyline against a vibrant sunset, providing a strong sense of place.  [Dubai, United Arab Emirates]
+16:44:36  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:44:36  INFO      adobe_tool.scorer  [0004/0085] [32mPASS[0m  8/10 — The image prominently features Dubai's skyline with recognizable modern architecture and a vivid sunset over the water, capturing the essence of the destination.  [Dubai, UAE]
+16:44:39  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:44:39  INFO      adobe_tool.scorer  [0005/0085] [32mPASS[0m  8/10 — The image effectively showcases the iconic skyline of Dubai alongside the beach, clearly conveying the sense of place.  [Dubai, UAE]
+16:44:40  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:44:40  INFO      adobe_tool.scorer  [0006/0085] [32mPASS[0m  8/10 — The image provides a clear view of the iconic Burj Khalifa against a vibrant beach scene, showcasing the unique atmosphere of Dubai.  [Dubai, United Arab Emirates]
+16:44:41  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:44:41  INFO      adobe_tool.scorer  [0007/0085] [32mPASS[0m  8/10 — The skyline of Dubai's skyscrapers against the water provides a strong sense of place and layered context.  [Dubai, United Arab Emirates]
+16:44:42  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:44:42  INFO      adobe_tool.scorer  [0008/0085] [32mPASS[0m  7/10 — The striking combination of Jumeirah Beach with the iconic Dubai skyline offers a recognizable sense of place.  [Dubai, UAE]
+16:44:44  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:44:44  INFO      adobe_tool.scorer  [0009/0085] [32mPASS[0m  8/10 — The aerial view of Dubai clearly showcases the coastline, the iconic Burj Al Arab, and the skyline, making it instantly recognizable.  [Dubai, UAE]
+16:44:45  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:44:45  INFO      adobe_tool.scorer  [0010/0085] [31mSKIP[0m  5/10 [33m[PEOPLE][0m — The image includes a visible person, which disqualifies it.  [Dubai, United Arab Emirates]  — people visible
+16:44:47  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:44:47  INFO      adobe_tool.scorer  [0011/0085] [31mSKIP[0m  3/10 [33m[PEOPLE][0m [33m[WEAK-PLACE][0m — The presence of identifiable people and the focus on a couple detracts from the destination.  [Dubai, UAE]  — people visible, generic composition
+16:44:47  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:44:47  INFO      adobe_tool.scorer  [0012/0085] [32mPASS[0m  8/10 — The skyline of Dubai with its iconic skyscrapers and azure waters makes it instantly recognizable.  [Dubai, United Arab Emirates]
+16:44:49  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:44:49  INFO      adobe_tool.scorer  [0013/0085] [32mPASS[0m  9/10 — The image features a unique aerial view of the distinct Palm Jumeirah, making it instantly recognizable as Dubai.  [Dubai, United Arab Emirates]
+16:44:49  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:44:49  INFO      adobe_tool.scorer  [0014/0085] [32mPASS[0m  9/10 — The iconic Ain Dubai ferris wheel alongside the recognizable Dubai skyline creates a strong sense of place.  [Dubai, UAE]
+16:44:50  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:44:50  INFO      adobe_tool.scorer  [0015/0085] [32mPASS[0m  9/10 — The image prominently features the iconic Burj Al Arab against a distinct beach and skyline, clearly showcasing Dubai's unique character.  [Dubai, UAE]
+16:44:51  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:44:51  INFO      adobe_tool.scorer  [0016/0085] [32mPASS[0m  7/10 — The image features camels against the iconic Dubai skyline, offering a clear sense of place.  [Dubai, United Arab Emirates]
+16:44:54  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:44:54  INFO      adobe_tool.scorer  [0017/0085] [31mSKIP[0m  2/10 [33m[WATERMARK][0m [33m[WEAK-PLACE][0m — The image is a drawing and doesn't represent a real photograph of the destination.  [none]  — illustration/graphic
+16:44:54  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:44:54  INFO      adobe_tool.scorer  [0018/0085] [32mPASS[0m  7/10 — The image showcases a distinctive beach setting in Dubai with the iconic Burj Al Arab in the background, making it recognizable.  [Dubai, UAE]
+16:44:55  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:44:55  INFO      adobe_tool.scorer  [0019/0085] [31mSKIP[0m  8/10 [33m[PEOPLE][0m — The image features the distinct Burj Khalifa alongside a vibrant beach scene, clearly showcasing Dubai's iconic skyline against the water.  [Dubai, United Arab Emirates]
+16:44:56  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:44:56  INFO      adobe_tool.scorer  [0020/0085] [32mPASS[0m  8/10 — The image features the Burj Al Arab alongside the water channel and palm trees, creating a strong sense of place for Dubai.  [Dubai, UAE]
+16:44:57  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:44:57  INFO      adobe_tool.scorer  [0021/0085] [32mPASS[0m  8/10 — The image features Dubai's iconic skyline and beach, providing a strong sense of place.  [Dubai, UAE]
+16:44:59  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:44:59  INFO      adobe_tool.scorer  [0022/0085] [31mSKIP[0m  4/10 [33m[WATERMARK][0m [33m[WEAK-PLACE][0m [33m[CLUTTER][0m — The image is cluttered with sunbeds and lacks a strong sense of place beyond generic beach elements.  [Abu Dhabi, United Arab Emirates]  — no sense of place, cluttered
+16:44:59  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:44:59  INFO      adobe_tool.scorer  [0023/0085] [32mPASS[0m  8/10 — The image effectively showcases the Dubai Marina skyline at sunset, combining iconic skyscrapers with the water's reflection.  [Dubai, United Arab Emirates]
+16:45:00  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:00  INFO      adobe_tool.scorer  [0024/0085] [31mSKIP[0m  6/10 [33m[PEOPLE][0m — The image effectively showcases the iconic Dubai skyline alongside a vibrant beach, providing a strong sense of place.  [Dubai, United Arab Emirates]
+16:45:01  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:01  INFO      adobe_tool.scorer  [0025/0085] [32mPASS[0m  8/10 — The image captures a strong sense of place with the iconic Dubai skyline and the famous Dubai Eye visible against a vibrant beach.  [Dubai, United Arab Emirates]
+16:45:05  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:05  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:05  INFO      adobe_tool.scorer  [0026/0085] [32mPASS[0m  8/10 — The image features a recognizable urban skyline of Dubai combined with the vibrant waters of Marina Beach, creating a strong sense of place.  [Dubai, UAE]
+16:45:05  INFO      adobe_tool.scorer  [0027/0085] [32mPASS[0m  7/10 — The image clearly shows the beach in Dubai with a recognizable skyline in the background.  [Dubai, United Arab Emirates]
+16:45:06  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:06  INFO      adobe_tool.scorer  [0028/0085] [32mPASS[0m  8/10 — The image captures the skyline of Dubai with the beach and ocean, providing a strong sense of place.  [Dubai, UAE]
+16:45:06  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:06  INFO      adobe_tool.scorer  [0029/0085] [32mPASS[0m  8/10 — The iconic Burj Khalifa skyline alongside the beach clearly identifies Dubai.  [Dubai, UAE]
+16:45:07  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:07  INFO      adobe_tool.scorer  [0030/0085] [32mPASS[0m  8/10 — The image prominently features the Burj Khalifa against a vibrant beach setting, clearly identifying Dubai.  [Dubai, United Arab Emirates]
+16:45:10  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:10  INFO      adobe_tool.scorer  [0031/0085] [32mPASS[0m  8/10 — The image prominently features the iconic Burj Al Arab against a vibrant coastline, clearly evoking Dubai.  [Dubai, United Arab Emirates]
+16:45:11  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:11  INFO      adobe_tool.scorer  [0032/0085] [31mSKIP[0m  4/10 [33m[WEAK-PLACE][0m — The image lacks a strong sense of place and features a generic beach scene.  [Ajman, UAE]  — Weak sense of place, Contains resort infrastructure dominating the composition
+16:45:14  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:14  INFO      adobe_tool.scorer  [0033/0085] [31mSKIP[0m  5/10 [33m[PEOPLE][0m [33m[WEAK-PLACE][0m [33m[CLUTTER][0m — The image lacks distinctive features that clearly identify the specific destination.  [none]  — weak sense of place, cluttered with sun loungers and umbrellas
+16:45:14  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:14  INFO      adobe_tool.scorer  [0034/0085] [32mPASS[0m  8/10 — The image features iconic landmarks of Dubai, clearly showcasing the skyline and beach in a visually appealing way.  [Dubai, United Arab Emirates]
+16:45:14  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:14  INFO      adobe_tool.scorer  [0035/0085] [32mPASS[0m  8/10 — The image captures the iconic Burj Al Arab framed by vibrant turquoise waters, clearly identifying the destination.  [Dubai, UAE]
+16:45:17  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:17  INFO      adobe_tool.scorer  [0036/0085] [31mSKIP[0m  5/10 [33m[PEOPLE][0m [33m[WEAK-PLACE][0m — The image lacks a strong sense of place due to the presence of identifiable people.  [none]  — people visible, sense of place weak
+16:45:19  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:19  INFO      adobe_tool.scorer  [0037/0085] [32mPASS[0m  8/10 — The image clearly displays the iconic Palm Jumeirah in Dubai, creating a strong sense of place.  [Dubai, UAE]
+16:45:19  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:19  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:19  INFO      adobe_tool.scorer  [0038/0085] [32mPASS[0m  8/10 — The image distinctly showcases Dubai's skyline alongside vibrant water and palm trees, creating a strong sense of place.  [Dubai, UAE]
+16:45:19  INFO      adobe_tool.scorer  [0039/0085] [32mPASS[0m  7/10 — The image presents a recognizable skyline along with a beach, showcasing the vibrant character of Dubai.  [Dubai, United Arab Emirates]
+16:45:22  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:22  INFO      adobe_tool.scorer  [0040/0085] [31mSKIP[0m  8/10 [33m[PEOPLE][0m — The image combines a recognizable Dubai skyline with a foreground of beach and water, showcasing the city’s iconic architecture.  [Dubai, UAE]
+16:45:24  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:24  INFO      adobe_tool.scorer  [0041/0085] [32mPASS[0m  9/10 — The image showcases the iconic Burj Al Arab with a vibrant ocean backdrop, making it instantly recognizable as Dubai.  [Dubai, United Arab Emirates]
+16:45:24  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:24  INFO      adobe_tool.scorer  [0042/0085] [31mSKIP[0m  5/10 [33m[PEOPLE][0m [33m[WEAK-PLACE][0m [33m[CLUTTER][0m — No identifiable landmark or unique features that signify the location.  [Dubai, UAE]  — people_visible, sense_of_place = weak, clutter_level = cluttered
+16:45:26  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:26  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:26  INFO      adobe_tool.scorer  [0043/0085] [32mPASS[0m  8/10 — The image presents a vibrant beachfront with iconic skyscrapers that identify Dubai clearly.  [Dubai, UAE]
+16:45:26  INFO      adobe_tool.scorer  [0044/0085] [32mPASS[0m  8/10 — The image provides a clear aerial view of Palm Jumeirah, a recognizable landmark that defines Dubai.  [Dubai, UAE]
+16:45:27  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:27  INFO      adobe_tool.scorer  [0045/0085] [32mPASS[0m  8/10 — Strong sense of place with recognizable skyscrapers, shoreline, and vibrant sunset colors.  [Dubai, UAE]
+16:45:28  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:28  INFO      adobe_tool.scorer  [0046/0085] [32mPASS[0m  8/10 — The image showcases Dubai's iconic skyline along with coastal elements, making it instantly recognizable.  [Dubai, UAE]
+16:45:31  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:31  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:31  INFO      adobe_tool.scorer  [0047/0085] [31mSKIP[0m  8/10 [33m[PEOPLE][0m — The iconic Burj Khalifa alongside the vibrant beach and clear water establishes a strong sense of place.  [Dubai, United Arab Emirates]
+16:45:31  INFO      adobe_tool.scorer  [0048/0085] [31mSKIP[0m  3/10 [33m[WATERMARK][0m [33m[WEAK-PLACE][0m — Lacks a clear sense of place, could represent any luxury resort.  [none]  — weak sense of place, generic setting
+16:45:31  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:31  INFO      adobe_tool.scorer  [0049/0085] [32mPASS[0m  8/10 — The image prominently features Ain Dubai against a backdrop that conveys the distinct character of Dubai's waterfront.  [Dubai, UAE]
+16:45:32  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:32  INFO      adobe_tool.scorer  [0050/0085] [32mPASS[0m  9/10 — The image prominently features the iconic Burj Khalifa against a vibrant city skyline, clearly establishing the sense of place as Dubai.  [Dubai, United Arab Emirates]
+16:45:33  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:33  INFO      adobe_tool.scorer  [0051/0085] [32mPASS[0m  8/10 — The image showcases the iconic Burj Khalifa alongside a stunning skyline, clearly identifying Dubai.  [Dubai, United Arab Emirates]
+16:45:35  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:35  INFO      adobe_tool.scorer  [0052/0085] [32mPASS[0m  8/10 — The aerial view captures the coastline of Nha Trang, highlighting both the vibrant beach and city skyline at sunset.  [Nha Trang, Vietnam]
+16:45:37  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:37  INFO      adobe_tool.scorer  [0053/0085] [32mPASS[0m  8/10 — The image captures Dubai's iconic skyline juxtaposed with the beach, offering a strong sense of place.  [Dubai, United Arab Emirates]
+16:45:37  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:37  INFO      adobe_tool.scorer  [0054/0085] [32mPASS[0m  7/10 — The image captures a vibrant beach scene along with the iconic skyline of Dubai, clearly indicating the destination.  [Dubai, UAE]
+16:45:37  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:37  INFO      adobe_tool.scorer  [0055/0085] [32mPASS[0m  7/10 — The skyline of Dubai Marina alongside the sandy beach creates a strong sense of place.  [Dubai, United Arab Emirates]
+16:45:40  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:40  INFO      adobe_tool.scorer  [0056/0085] [32mPASS[0m  8/10 — The image captures the iconic Palm Island along with Dubai's impressive skyline, clearly conveying the destination.  [Dubai, United Arab Emirates]
+16:45:41  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:41  INFO      adobe_tool.scorer  [0057/0085] [32mPASS[0m  8/10 — The image captures Dubai's skyline prominently alongside recognizable kitesurfing, showcasing both the city and its beach culture effectively.  [Dubai, UAE]
+16:45:42  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:42  INFO      adobe_tool.scorer  [0058/0085] [32mPASS[0m  6/10 — The combination of beach chairs, palm trees, and Dubai's skyline hints at a recognizable location.  [Abu Dhabi, United Arab Emirates]
+16:45:42  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:42  INFO      adobe_tool.scorer  [0059/0085] [31mSKIP[0m  7/10 [33m[PEOPLE][0m — The presence of a visible person makes the image unsuitable despite a strong sense of place.  [Dubai, United Arab Emirates]  — people visible
+16:45:42  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:42  INFO      adobe_tool.scorer  [0060/0085] [32mPASS[0m  8/10 — The image prominently features Dubai's iconic marina skyline alongside a beach setting, creating a strong sense of place.  [Dubai, United Arab Emirates]
+16:45:45  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:45  INFO      adobe_tool.scorer  [0061/0085] [31mSKIP[0m  6/10 [33m[PEOPLE][0m — The image shows a recognizable landmark, the Aquaventure Waterpark, set against the contrasting blue water and palm trees, conveying a vibrant atmosphere.  [Dubai, UAE]
+16:45:46  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:46  INFO      adobe_tool.scorer  [0062/0085] [32mPASS[0m  8/10 — The image captures a recognizable coastal skyline with the iconic Dubai Eye and vibrant waters, clearly representing Dubai.  [Dubai, United Arab Emirates]
+16:45:47  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:47  INFO      adobe_tool.scorer  [0063/0085] [31mSKIP[0m  5/10 [33m[PEOPLE][0m [33m[WEAK-PLACE][0m — The image features identifiable people, which disqualifies it for publication.  [Dubai, United Arab Emirates]  — visible identifiable faces, people present
+16:45:48  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:48  INFO      adobe_tool.scorer  [0064/0085] [32mPASS[0m  7/10 — The image showcases Dubai's iconic skyline, with palm trees and a clear sense of place.  [Dubai, UAE]
+16:45:49  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:49  INFO      adobe_tool.scorer  [0065/0085] [32mPASS[0m  8/10 — The image distinctly showcases the Burj Al Arab alongside the coastline of Dubai, creating a strong sense of place.  [Dubai, UAE]
+16:45:50  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:50  INFO      adobe_tool.scorer  [0066/0085] [31mSKIP[0m  4/10 [33m[WATERMARK][0m [33m[WEAK-PLACE][0m [33m[CLUTTER][0m — The image lacks identifiable landmarks and has a generic beach setting.  [Dubai, UAE]  — no sense of place, cluttered, dull/lifeless
+16:45:51  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:51  INFO      adobe_tool.scorer  [0067/0085] [32mPASS[0m  8/10 — The image clearly showcases Dubai's iconic skyline and beach, creating a strong sense of place.  [Dubai, UAE]
+16:45:53  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:53  INFO      adobe_tool.scorer  [0068/0085] [32mPASS[0m  8/10 — The image clearly depicts Dubai's iconic skyline alongside its vibrant beach, showcasing a strong sense of place.  [Dubai, UAE]
+16:45:54  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:54  INFO      adobe_tool.scorer  [0069/0085] [32mPASS[0m  8/10 — The image prominently features the iconic Burj Al Arab alongside a picturesque coastline, evoking a strong sense of place.  [Dubai, United Arab Emirates]
+16:45:56  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:56  INFO      adobe_tool.scorer  [0070/0085] [32mPASS[0m  8/10 — The image captures iconic camels in the foreground with the distinctive Dubai skyline, clearly showcasing the unique identity of the destination.  [Dubai, United Arab Emirates]
+16:45:57  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:57  INFO      adobe_tool.scorer  [0071/0085] [32mPASS[0m  8/10 — The image captures the iconic Dubai skyline with the marina, providing a strong sense of place.  [Dubai, UAE]
+16:45:57  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:57  INFO      adobe_tool.scorer  [0072/0085] [31mSKIP[0m  6/10 [33m[PEOPLE][0m [33m[WATERMARK][0m — The presence of identifiable people and a watermark disqualifies the image.  [Dubai, United Arab Emirates]  — people visible, has watermark
+16:45:57  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:45:57  INFO      adobe_tool.scorer  [0073/0085] [32mPASS[0m  8/10 — The image clearly features the iconic Burj Khalifa and a stunning beachfront setting, conveying a strong sense of place.  [Dubai, United Arab Emirates]
+16:46:00  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:46:00  INFO      adobe_tool.scorer  [0074/0085] [32mPASS[0m  7/10 — The image presents the Dubai skyline prominently against a vibrant beach setting, showcasing both the city and its coastal environment.  [Dubai, United Arab Emirates]
+16:46:00  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:46:00  INFO      adobe_tool.scorer  [0075/0085] [32mPASS[0m  7/10 — The image features a vibrant city skyline alongside crystal-clear waters, providing a strong sense of place.  [Abu Dhabi, UAE]
+16:46:02  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:46:02  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:46:02  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:46:02  INFO      adobe_tool.scorer  [0076/0085] [31mSKIP[0m  4/10 [33m[WEAK-PLACE][0m [33m[CLUTTER][0m — The image is of a generic beach with no distinct features to identify it as Abu Dhabi.  [Abu Dhabi, United Arab Emirates]  — no sense of place, cluttered with lounge chairs
+16:46:02  INFO      adobe_tool.scorer  [0077/0085] [32mPASS[0m  8/10 — The iconic Palm Jumeirah is clearly visible, showcasing a unique and recognizable landscape of Dubai.  [Dubai, United Arab Emirates]
+16:46:02  INFO      adobe_tool.scorer  [0078/0085] [32mPASS[0m  8/10 — The image showcases the iconic skyline of Dubai, prominently featuring the Burj Khalifa, along with a vibrant beach scene, providing a strong sense of place.  [Dubai, United Arab Emirates]
+16:46:04  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:46:04  INFO      adobe_tool.scorer  [0079/0085] [31mSKIP[0m  6/10 [33m[PEOPLE][0m — The presence of identifiable faces in the foreground disqualifies suitability.  [Dubai, United Arab Emirates]  — Identifiable people with visible faces
+16:46:06  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:46:06  INFO      adobe_tool.scorer  [0080/0085] [32mPASS[0m  8/10 — The combination of the Dubai Marina skyline and the beach chairs creates a strong sense of place and an aspirational mood.  [Dubai, United Arab Emirates]
+16:46:06  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:46:06  INFO      adobe_tool.scorer  [0081/0085] [32mPASS[0m  8/10 — The image showcases the Dubai Marina with a clear view of iconic skyscrapers against a vibrant beach and water backdrop.  [Dubai, United Arab Emirates]
+16:46:07  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:46:07  INFO      adobe_tool.scorer  [0082/0085] [31mSKIP[0m  7/10 [33m[PEOPLE][0m — The image captures a vibrant beach scene with distinctive Dubai architecture in the background, providing a strong sense of place.  [Dubai, UAE]
+16:46:09  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:46:09  INFO      adobe_tool.scorer  [0083/0085] [32mPASS[0m  8/10 — The image clearly captures the Dubai skyline alongside the coastline, providing a strong sense of place.  [Dubai, United Arab Emirates]
+16:46:10  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:46:10  INFO      adobe_tool.scorer  [0084/0085] [32mPASS[0m  7/10 — The iconic Burj Al Arab is clearly visible, providing a strong sense of place.  [Dubai, UAE]
+16:46:10  INFO      httpx  HTTP Request: POST https://api.openai.com/v1/responses "HTTP/1.1 200 OK"
+16:46:10  INFO      adobe_tool.scorer  [0085/0085] [32mPASS[0m  8/10 — The image clearly showcases the distinctive Dubai skyline alongside vibrant turquoise waters, making the destination instantly recognizable.  [Dubai, UAE]
+16:46:10  INFO      adobe_tool.scorer  AI filter — Total: 85 | Passed: 64 | Skipped: 21 | API errors (included): 0
+16:46:10  INFO      adobe_tool.main  Page 1 — [LLM REJECT] woman standing by waterfront overlooking city skyline from Bluewater island Dubai, Dubai Ain, JBR beach walk, Dubai Marina
+16:46:10  INFO      adobe_tool.main  Page 1 — [LLM REJECT] A beautiful tourist couple stands hugging on a beautiful beach in Dubai
+16:46:10  INFO      adobe_tool.main  Page 1 — [LLM REJECT] Beach in Dubai with people and skyscapers in the background
+16:46:10  INFO      adobe_tool.main  Page 1 — [LLM REJECT] Dubai city skyline, detailed pencil sketch, architectural rendering, cross-hatching, sharp lines, monochrome, white background, high contrast, fine art
+16:46:10  INFO      adobe_tool.main  Page 1 — [LLM REJECT] Sunbeds at the beach in Abu Dhabi
+16:46:10  INFO      adobe_tool.main  Page 1 — [LLM REJECT] Jumeirah beach and Dubai city skyline, United Arab Emirates
+16:46:10  INFO      adobe_tool.main  Page 1 — [LLM REJECT] Beach of the luxury hotel, Ajman, UAE
+16:46:10  INFO      adobe_tool.main  Page 1 — [LLM REJECT] Wonderful seascape and beach view in United Arabian Emirates
+16:46:10  INFO      adobe_tool.main  Page 1 — [LLM REJECT] Sun holidays on the beach of Persian Gulf at sunrise
+16:46:10  INFO      adobe_tool.main  Page 1 — [LLM REJECT] Beautiful woman with a red dress and a white hut is walking on the beach in Dubai. In the background there is the skyline from Dubai Marina
+16:46:10  INFO      adobe_tool.main  Page 1 — [LLM REJECT] La Mer Jumeira beach, Dubai
+16:46:10  INFO      adobe_tool.main  Page 1 — [LLM REJECT] luxury place resort
+16:46:10  INFO      adobe_tool.main  Page 1 — [LLM REJECT] La Mer Beach and beachfront shops La Mer Central in Dubai, United Arab Emirates
+16:46:10  INFO      adobe_tool.main  Page 1 — [LLM REJECT] Beautiful panorama of Dubai Marina skyline in a background with a pool, deck chair and woman with a white hat at sunset.
+16:46:10  INFO      adobe_tool.main  Page 1 — [LLM REJECT] View of Aquaventure Waterpark on Palm Jumeira island, Dubai
+16:46:10  INFO      adobe_tool.main  Page 1 — [LLM REJECT] Enjoying holiday together, Family parents with their children walking on the beach in the vacation.
+16:46:10  INFO      adobe_tool.main  Page 1 — [LLM REJECT] Panoramic view on nice Al Mamzar beach in Dubai, UAE. United Arab Emirates famous tourist destination. Clear blue water Persian gulf, Indian Ocean
+16:46:10  INFO      adobe_tool.main  Page 1 — [LLM REJECT] Dubai beach La Mer, people rest, in the distance the skyscrapers of the city. United Arab Emirates Dubai March 2019
+16:46:10  INFO      adobe_tool.main  Page 1 — [LLM REJECT] Sunbeds at the beach in Abu Dhabi
+16:46:10  INFO      adobe_tool.main  Page 1 — [LLM REJECT] Couple on a citytrip to Dubai walking at the beach of Jumeirah beach Dubai United Arab Emirates
+16:46:10  INFO      adobe_tool.main  Page 1 — [LLM REJECT] JBR Jumeirah Beach Residence, Dubai
+16:46:10  INFO      adobe_tool.main  Page 1 — pre-screen: 64 approved / 21 LLM-rejected / 0 errors (threshold=6)
+16:47:22  WARNING   adobe_tool.browser  [FAIL] 1 — download not triggered after 3 attempt(s) (Dubai jumeirah beach with marina skyscrapers in UAE)
+16:48:27  WARNING   adobe_tool.browser  [FAIL] 2 — download not triggered after 3 attempt(s) (Dubai Marina)
+16:49:34  WARNING   adobe_tool.browser  [FAIL] 3 — download not triggered after 3 attempt(s) (Beautiful terrace with two chairs and an umbrella with Dubai Marina view)

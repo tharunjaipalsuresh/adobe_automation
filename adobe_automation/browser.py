@@ -132,30 +132,36 @@ Object.defineProperty(navigator, 'languages', {
 # Session helpers
 # ---------------------------------------------------------------------------
 
-_STALE_LS_PATTERNS = (
-    "checkout", "purchase", "billing", "payment", "cart", "order",
-    "coreCheckout", "unlimitedPlan",
+# Markers that appear inside a localStorage VALUE when Adobe is stuck in the
+# "Purchase unsuccessful" loop. We only strip keys whose value contains one of
+# these — stripping by key name alone deletes legitimate subscription state
+# (coreCheckout-stateData, unlimitedPlanInfo, etc.) and breaks downloads for
+# paid users by forcing the checkout flow on every Re-download click.
+_STALE_LS_VALUE_MARKERS = (
+    "unlimitedPlanRegionRestriction",
+    "Purchase unsuccessful",
+    '"halt":true',
 )
+
+
+def _is_stale_ls_entry(value: str) -> bool:
+    if not value:
+        return False
+    return any(m in value for m in _STALE_LS_VALUE_MARKERS)
 
 
 def _save_session(context: BrowserContext, path: Path) -> None:
     state = context.storage_state()
-    # Strip stale checkout/billing localStorage keys before writing so they
-    # never survive into the next run (Adobe re-creates them during a session
-    # but we must not persist them — _load_session strips on read, this strips
-    # on write, and the init script prevents Adobe from acting on them at all).
+    # Strip ONLY localStorage entries whose value carries the stuck-checkout
+    # payload. Legitimate plan / subscription keys are preserved.
     stripped = 0
     for origin in state.get("origins", []):
         before = origin.get("localStorage", [])
-        kept = [
-            item for item in before
-            if not any(p.lower() in item.get("name", "").lower()
-                       for p in _STALE_LS_PATTERNS)
-        ]
+        kept = [item for item in before if not _is_stale_ls_entry(item.get("value", ""))]
         stripped += len(before) - len(kept)
         origin["localStorage"] = kept
     if stripped:
-        log.info("Session save: stripped %d stale checkout/billing key(s) from localStorage", stripped)
+        log.info("Session save: stripped %d stuck-checkout localStorage entry(ies)", stripped)
     path.write_text(json.dumps(state, indent=2))
     log.info("Session saved → %s", path)
 
@@ -166,23 +172,22 @@ def _load_session(path: Path) -> Optional[dict]:
     log.info("Restoring session from %s", path)
     state = json.loads(path.read_text())
 
-    # Strip localStorage keys that carry stale checkout / billing state.
-    # Adobe Stock stores a "coreCheckout-stateData" key that causes a
-    # "Purchase unsuccessful" modal to fire on every session restore.
+    # Strip ONLY entries whose value carries the stuck "Purchase unsuccessful"
+    # payload. Plan / subscription keys are kept intact so paid accounts can
+    # actually download.
     cleaned = 0
     for origin in state.get("origins", []):
         kept = []
         for item in origin.get("localStorage", []):
-            key = item.get("name", "").lower()
-            if any(p.lower() in key for p in _STALE_LS_PATTERNS):
-                log.debug("Dropping stale localStorage key: %s", item.get("name"))
+            if _is_stale_ls_entry(item.get("value", "")):
+                log.debug("Dropping stuck localStorage entry: %s", item.get("name"))
                 cleaned += 1
             else:
                 kept.append(item)
         origin["localStorage"] = kept
 
     if cleaned:
-        log.info("Stripped %d stale checkout/billing localStorage key(s) from session", cleaned)
+        log.info("Stripped %d stuck-checkout localStorage entry(ies) from session", cleaned)
     return state
 
 
@@ -995,19 +1000,23 @@ class BrowserSession:
         # Inject stealth patches into every page before any page JS runs
         self._context.add_init_script(_STEALTH_JS)
 
-        # Purge stale checkout/billing localStorage keys before Adobe's JS
-        # can read them.  Adobe Stock writes "coreCheckout-stateData" with a
-        # halt/unlimitedPlanRegionRestriction payload that causes the
-        # "Purchase unsuccessful" modal to fire on every page load.  By
-        # deleting the key here (init scripts run before ALL page scripts) we
-        # break the loop regardless of what _load_session or _save_session did.
+        # Purge ONLY localStorage entries whose VALUE carries the stuck-checkout
+        # payload that triggers Adobe's "Purchase unsuccessful" / "system error"
+        # modal.  Stripping by key name alone (the previous behaviour) also
+        # deleted legitimate subscription state — coreCheckout-stateData and
+        # unlimitedPlanInfo — which forced the checkout flow on every
+        # "Re-download for free" click and broke downloads for paid accounts.
         self._context.add_init_script("""
 (function () {
     try {
-        var _STALE = /checkout|purchase|billing|payment|cart|order|coreCheckout|unlimitedPlan/i;
+        var _BAD_VALUES = ['unlimitedPlanRegionRestriction', 'Purchase unsuccessful', '"halt":true'];
         Object.keys(localStorage).forEach(function (k) {
-            if (_STALE.test(k)) {
-                localStorage.removeItem(k);
+            var v = localStorage.getItem(k) || '';
+            for (var i = 0; i < _BAD_VALUES.length; i++) {
+                if (v.indexOf(_BAD_VALUES[i]) !== -1) {
+                    localStorage.removeItem(k);
+                    break;
+                }
             }
         });
     } catch (e) {}
@@ -1783,6 +1792,29 @@ class BrowserSession:
                                 pass  # no confirmation step — single-click download
                             except Exception:
                                 pass
+                            # Dismiss the "Your asset is ready! / Also included in
+                            # your subscription" upsell modal that Adobe shows for
+                            # paid accounts.  This modal blocks the actual file
+                            # delivery — closing its X button releases the download.
+                            _ASSET_READY_CLOSE = (
+                                '[role="dialog"]:has-text("Your asset is ready") [aria-label="Close"], '
+                                '[role="dialog"]:has-text("Your asset is ready") button[class*="CloseButton" i], '
+                                '[role="dialog"]:has-text("Download has been requested") [aria-label="Close"], '
+                                '[role="dialog"]:has-text("Download has been requested") button[class*="CloseButton" i], '
+                                '[role="dialog"]:has-text("Also included in your subscription") [aria-label="Close"], '
+                                '[role="dialog"]:has-text("Also included in your subscription") button[class*="CloseButton" i], '
+                                '[class*="modal" i]:has-text("Your asset is ready") [aria-label="Close"], '
+                                '[class*="modal" i]:has-text("Your asset is ready") button[class*="CloseButton" i]'
+                            )
+                            try:
+                                _ar = self.page.wait_for_selector(_ASSET_READY_CLOSE, timeout=2_500)
+                                if _ar:
+                                    log.debug("Closing 'asset ready' upsell modal to release download")
+                                    _ar.click()
+                            except PWTimeout:
+                                pass  # no upsell modal — download fires directly
+                            except Exception:
+                                pass
                             # Dismiss any error / system-error modal that appeared
                             # instead of triggering a download.
                             try:
@@ -1982,6 +2014,11 @@ class BrowserSession:
                     "url": thumb_url,
                     "stock_id": _saved_stock_id or "",
                 })
+
+                # Cool-off after each successful save so request cadence does
+                # not look automated.  Slight jitter (3.0–3.8 s) avoids the
+                # constant-interval signature that triggers Adobe's bot checks.
+                human_delay(3.0, 3.8)
 
             except Exception as exc:
                 log.warning("Image %d error: %s", i + 1, exc)

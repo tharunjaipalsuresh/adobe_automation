@@ -130,8 +130,12 @@ class Config:
                 'a[href*="signin"], '
                 'button:text("Sign in")'
             ),
-            "email_input":    'input[type="email"], input[name="email"]',
-            "password_input": 'input[type="password"], input[name="password"]',
+            "email_input":    'input[type="email"]:visible, input[name="email"]:visible, input[name="username"]:visible',
+            # Adobe IMS keeps a hidden <input name="passwd" aria-hidden="true">
+            # in the DOM on the email screen. The :visible filter is mandatory
+            # so .first does not lock onto that hidden placeholder before the
+            # form transitions to the password step.
+            "password_input": 'input[type="password"]:visible, input[name="password"]:visible, input[name="passwd"]:visible',
             "login_submit":   'button[type="submit"]',
             "logged_in_indicator": (
                 '[data-testid="header-avatar"], '
