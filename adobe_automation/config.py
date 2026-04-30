@@ -99,6 +99,7 @@ class Config:
     # Pagination
     # -------------------------------------------------------------------------
     max_pages: int = 100
+    max_consecutive_skips: int = 7  # bail on a keyword after this many LLM rejects in a row
 
     # -------------------------------------------------------------------------
     # Retry
@@ -212,6 +213,7 @@ def load_config() -> Config:
         headless=_bool("HEADLESS", False),
         scroll_count=_int("SCROLL_COUNT", 3),
         max_pages=_int("MAX_PAGES", 100),
+        max_consecutive_skips=_int("MAX_CONSECUTIVE_SKIPS", 7),
         min_delay=_float("MIN_DELAY_S", 1.5),
         max_delay=_float("MAX_DELAY_S", 3.5),
         rate_limit_delay=_float("RATE_LIMIT_DELAY_S", 1.0),

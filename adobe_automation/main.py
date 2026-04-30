@@ -160,6 +160,8 @@ def main() -> int:
                 # Per-keyword state
                 kw_download_records: list[dict] = []
                 kw_pre_screen_map: dict[str, ImageResult] = {}
+                consecutive_skips = 0
+                kw_early_exit = False
 
                 page_num = 1
                 while page_num <= cfg.max_pages:
@@ -201,8 +203,17 @@ def main() -> int:
                                 (m["title"] or m["thumb_url"][:60])[:80],
                             )
                             page_rejected += 1
+                            consecutive_skips += 1
+                            if consecutive_skips >= cfg.max_consecutive_skips:
+                                log.info(
+                                    "[%s] %d consecutive rejects — skipping remaining images for this keyword",
+                                    keyword, consecutive_skips,
+                                )
+                                kw_early_exit = True
+                                break
                             continue
 
+                        consecutive_skips = 0  # reset on any pass
                         pre_item = approved[0]
                         if sid:
                             kw_pre_screen_map[sid] = pre_item
@@ -231,6 +242,9 @@ def main() -> int:
                         page_passed, page_rejected, page_errors,
                         page_downloaded, len(kw_download_records),
                     )
+
+                    if kw_early_exit:
+                        break
 
                     if len(kw_download_records) >= cfg.max_images:
                         log.info("[%s] Reached per-keyword limit (%d) — moving to next keyword",
