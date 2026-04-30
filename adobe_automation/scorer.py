@@ -1,18 +1,26 @@
 """
-scorer.py — AI image quality filter using OpenAI's vision model.
+scorer.py — AI-powered image quality filter using OpenAI's vision model.
 
-Each extracted image URL is scored before downloading.  Images below the
-configured threshold are dropped so only aesthetically strong, travel-suitable
-images reach the download step.
+Architecture
+────────────
+Each thumbnail URL is scored by an LLM (GPT-5 vision) BEFORE downloading the
+full-resolution file.  This prevents wasting bandwidth and Drive quota on
+images that don't meet the quality bar.
 
-Flow:
-  extract_images() → filter_images() → download_images()
+Scoring Criteria (see _SCORE_PROMPT for full rubric):
+  • Sense of place — can a viewer identify the destination?
+  • Color & vibrancy — rich, natural, inviting
+  • Composition — layered depth, clean framing
+  • Subject quality — sharp, uncluttered
+  • Atmosphere & technical — exposure, mood, sky
 
-The filter runs concurrent API calls (default 5 workers) so scoring 100 images
-takes ~20-30 seconds instead of 3+ minutes sequentially.
+Fail-Open Policy:
+  If the API call fails for any image, that image is INCLUDED rather than
+  silently dropped. A scoring outage should not kill the pipeline.
 
-Fail-open policy: if the API call fails for any image, that image is included
-rather than silently dropped — a scoring outage should not kill the pipeline.
+Concurrency:
+  Batch calls use a ThreadPoolExecutor (default 2 workers) for parallel scoring.
+  Sequential mode (1 image at a time) is used from main.py's per-image loop.
 """
 
 from __future__ import annotations

@@ -1,15 +1,25 @@
 """
-metadata.py — Embed AI metadata into JPEG EXIF fields and rename the file.
+metadata.py — Embed AI-generated metadata into downloaded images and rename.
 
-Writes into the image file itself (no sidecar):
-  - ImageDescription / XPTitle  : original title
+What This Does
+──────────────
+After download, each image file is:
+  1. Tagged with EXIF metadata (JPEG only — non-JPEG silently skipped)
+  2. Renamed with a structured filename for easy browsing
+
+EXIF Fields Written:
+  - ImageDescription / XPTitle  : original Adobe Stock title
   - XPKeywords                  : AI-generated tags (semicolon-separated)
-  - XPSubject                   : category
+  - XPSubject                   : category (monument, cityscape, beach, etc.)
   - XPComment                   : score + destination + time_of_day
-  - Artist                      : "TripFactory"
-  - Copyright                   : "Licensed via Adobe Stock"
+  - Artist                      : \"TripFactory\"
+  - Copyright                   : \"Licensed via Adobe Stock\"
 
-Rename format:  AdobeStock_{id}_{Destination_Slug}_{category}.jpeg
+Rename Format:
+  AS{stock_id}__{Title}__{Destination}__{Category}__{TimeOfDay}.jpeg
+
+  The AS{id}__ prefix is the stable identity anchor — same stock image always
+  produces the same prefix regardless of AI metadata variation between runs.
 """
 
 from __future__ import annotations

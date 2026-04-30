@@ -1,7 +1,14 @@
 """
-config.py — Load and validate all settings from the .env file.
+config.py \u2014 Centralised configuration loaded from .env.
 
-All tuneable values live here. Nothing else should call os.getenv directly.
+All tuneable values live here. No other module should call os.getenv directly.
+
+Configuration is validated at startup \u2014 missing required values raise
+EnvironmentError immediately rather than failing silently during the run.
+
+Selector Overrides:
+  Any CSS selector can be overridden via SELECTOR_<KEY>=value in .env.
+  This allows adapting to Adobe Stock DOM changes without modifying code.
 """
 
 from __future__ import annotations

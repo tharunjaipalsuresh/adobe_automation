@@ -1,19 +1,34 @@
 """
-browser.py — All Playwright interactions: launch, session, login, search, scroll.
+browser.py — Playwright-based browser automation for Adobe Stock.
 
-Uses the synchronous Playwright API (playwright.sync_api) so the calling code
-stays simple and linear — no asyncio plumbing needed.
+Architecture
+────────────
+This module owns the entire browser lifecycle:
+  1. Launch → stealth-patched Chromium context
+  2. Session restore/save (cookies + localStorage)
+  3. Login (optional, credential-gated)
+  4. Search → scroll → collect image metadata
+  5. Click → download → verify
 
-Session persistence:
-  On first login, context.storage_state() serialises cookies + localStorage to
-  .session_state.json.  On subsequent runs we restore that snapshot so the
-  browser starts already authenticated, avoiding a redundant login round-trip.
+Key Design Decisions
+────────────────────
+• Synchronous Playwright API (playwright.sync_api) — keeps the calling code
+  linear; no asyncio plumbing needed.
+• Session persistence via context.storage_state() → .session_state.json. Avoids
+  re-login on every run.
+• Element re-location by stock_id before every click — Adobe's virtualized grid
+  recycles DOM nodes during scroll, so stale element references are a known
+  problem. The code re-finds the correct card in real-time.
+• Post-download stock_id verification — the filename from Adobe's CDN is the
+  single source of truth; any mismatch with the expected ID is rejected.
+• Direct URL navigation as fallback — if the grid click fails entirely, we
+  bypass the DOM and navigate to ?asset_id={id} directly.
 
-Compliance notes:
-  - Login is only attempted when LOGIN_EMAIL + LOGIN_PASSWORD are set in .env.
-  - If a CAPTCHA is detected anywhere, the script stops and asks the user to
-    intervene — it does NOT attempt any bypass.
-  - MFA / 2-FA prompts cause an early exit with a clear message.
+Compliance
+──────────
+• Login only attempted when LOGIN_EMAIL + LOGIN_PASSWORD are set in .env.
+• CAPTCHA detected → script stops, asks user to intervene. No bypass attempted.
+• MFA / 2-FA prompts → early exit with clear message.
 """
 
 from __future__ import annotations
@@ -40,18 +55,23 @@ from utils import human_delay
 
 log = logging.getLogger("adobe_tool.browser")
 
-# Matches the Adobe Stock numeric ID embedded in filenames and thumbnail URLs
-# e.g. "AdobeStock_323302793.jpeg"  or  "960_F_323302793_abc.jpg"
-# Lookahead (?=[^0-9]|$) accepts any non-digit after the ID (including ?, &, #)
-# so URLs like /189067134?ref=... are caught as well as plain /189067134.
+# ═══════════════════════════════════════════════════════════════════════════════
+# CONSTANTS & PATTERNS
+# ═══════════════════════════════════════════════════════════════════════════════
+
+# Matches the Adobe Stock numeric ID embedded in filenames and thumbnail URLs.
+# Examples:
+#   "AdobeStock_323302793.jpeg" → 323302793
+#   "960_F_323302793_abc.jpg"   → 323302793
+#   "/189067134?ref=..."        → 189067134
 _ADOBE_ID_RE = re.compile(r'(?:AdobeStock[_-]|[_/])([0-9]{7,12})(?=[^0-9]|$)', re.IGNORECASE)
 
 
-# ---------------------------------------------------------------------------
-# Stealth init script
+# ═══════════════════════════════════════════════════════════════════════════════
+# STEALTH INIT SCRIPT
 # Applied via context.add_init_script so it runs before any page JS,
 # including fingerprinting libraries loaded by the target site.
-# ---------------------------------------------------------------------------
+# ═══════════════════════════════════════════════════════════════════════════════
 
 _STEALTH_JS = """
 // 1. Hide the automation flag — most reliable single signal
@@ -128,15 +148,13 @@ Object.defineProperty(navigator, 'languages', {
 """
 
 
-# ---------------------------------------------------------------------------
-# Session helpers
-# ---------------------------------------------------------------------------
+# ═══════════════════════════════════════════════════════════════════════════════
+# SESSION PERSISTENCE
+# ═══════════════════════════════════════════════════════════════════════════════
 
-# Markers that appear inside a localStorage VALUE when Adobe is stuck in the
-# "Purchase unsuccessful" loop. We only strip keys whose value contains one of
-# these — stripping by key name alone deletes legitimate subscription state
-# (coreCheckout-stateData, unlimitedPlanInfo, etc.) and breaks downloads for
-# paid users by forcing the checkout flow on every Re-download click.
+# Markers in localStorage VALUES indicating a stuck checkout/payment state.
+# We strip ONLY entries whose value contains these — preserving legitimate
+# subscription keys like coreCheckout-stateData and unlimitedPlanInfo.
 _STALE_LS_VALUE_MARKERS = (
     "unlimitedPlanRegionRestriction",
     "Purchase unsuccessful",
@@ -191,9 +209,9 @@ def _load_session(path: Path) -> Optional[dict]:
     return state
 
 
-# ---------------------------------------------------------------------------
-# CAPTCHA detection — stop and inform, never bypass
-# ---------------------------------------------------------------------------
+# ═══════════════════════════════════════════════════════════════════════════════
+# CAPTCHA DETECTION — stop and inform, NEVER bypass
+# ═══════════════════════════════════════════════════════════════════════════════
 
 def _check_for_captcha(page: Page, cfg: Config) -> None:
     """
@@ -218,9 +236,9 @@ def _check_for_captcha(page: Page, cfg: Config) -> None:
         pass  # locator timed out → no CAPTCHA visible
 
 
-# ---------------------------------------------------------------------------
-# Cookie consent
-# ---------------------------------------------------------------------------
+# ═══════════════════════════════════════════════════════════════════════════════
+# COOKIE CONSENT
+# ═══════════════════════════════════════════════════════════════════════════════
 
 def _dismiss_cookie_banner(page: Page, cfg: Config) -> None:
     """Accept the cookie consent banner if it appears (GDPR / PDPA compliance UI)."""
@@ -236,9 +254,9 @@ def _dismiss_cookie_banner(page: Page, cfg: Config) -> None:
         log.debug("Cookie banner handling: %s", exc)
 
 
-# ---------------------------------------------------------------------------
-# Generic popup / overlay dismissal
-# ---------------------------------------------------------------------------
+# ═══════════════════════════════════════════════════════════════════════════════
+# GENERIC POPUP / OVERLAY DISMISSAL
+# ═══════════════════════════════════════════════════════════════════════════════
 
 # Ordered from most specific (aria / data attrs) to broadest (class substrings).
 # Short timeouts are intentional — we never want to block the main flow.
@@ -456,9 +474,9 @@ def _dismiss_generic_popups(page: Page, max_rounds: int = 5) -> int:
     return closed
 
 
-# ---------------------------------------------------------------------------
-# Login flow
-# ---------------------------------------------------------------------------
+# ═══════════════════════════════════════════════════════════════════════════════
+# LOGIN FLOW
+# ═══════════════════════════════════════════════════════════════════════════════
 
 def _is_already_logged_in(page: Page, cfg: Config) -> bool:
     try:
@@ -562,9 +580,9 @@ def _login(page: Page, cfg: Config) -> None:
                     "Check the 'logged_in_indicator' selector in config.")
 
 
-# ---------------------------------------------------------------------------
-# Human-like mouse movement
-# ---------------------------------------------------------------------------
+# ═══════════════════════════════════════════════════════════════════════════════
+# HUMAN-LIKE MOUSE MOVEMENT
+# ═══════════════════════════════════════════════════════════════════════════════
 
 def _simulate_mouse(page: Page, target_x: int, target_y: int) -> None:
     """
@@ -594,9 +612,9 @@ def _simulate_mouse(page: Page, target_x: int, target_y: int) -> None:
         time.sleep(random.uniform(0.007, 0.018))
 
 
-# ---------------------------------------------------------------------------
-# Eased scrolling
-# ---------------------------------------------------------------------------
+# ═══════════════════════════════════════════════════════════════════════════════
+# EASED SCROLLING
+# ═══════════════════════════════════════════════════════════════════════════════
 
 def _eased_scroll_to(page: Page, target_y: int, steps: int = 10) -> None:
     """
@@ -614,9 +632,9 @@ def _eased_scroll_to(page: Page, target_y: int, steps: int = 10) -> None:
         time.sleep(random.uniform(0.04, 0.10))
 
 
-# ---------------------------------------------------------------------------
-# Search
-# ---------------------------------------------------------------------------
+# ═══════════════════════════════════════════════════════════════════════════════
+# SEARCH
+# ═══════════════════════════════════════════════════════════════════════════════
 
 def _locate_search_input(page: Page, cfg: Config) -> object:
     """Find the search input using each comma-separated selector in turn."""
@@ -650,9 +668,9 @@ def _perform_search(page: Page, query: str, cfg: Config) -> None:
     log.info("Search submitted")
 
 
-# ---------------------------------------------------------------------------
-# Wait for results
-# ---------------------------------------------------------------------------
+# ═══════════════════════════════════════════════════════════════════════════════
+# WAIT FOR RESULTS
+# ═══════════════════════════════════════════════════════════════════════════════
 
 def _wait_for_results(page: Page, cfg: Config) -> None:
     log.info("Waiting for results to render...")
@@ -686,9 +704,9 @@ def _wait_for_results(page: Page, cfg: Config) -> None:
     )
 
 
-# ---------------------------------------------------------------------------
-# Infinite scroll
-# ---------------------------------------------------------------------------
+# ═══════════════════════════════════════════════════════════════════════════════
+# INFINITE SCROLL
+# ═══════════════════════════════════════════════════════════════════════════════
 
 def _count_images(page: Page, cfg: Config) -> int:
     """Count how many result images are currently in the DOM."""
@@ -762,9 +780,9 @@ def _scroll_for_more(page: Page, cfg: Config) -> None:
     log.info("Scrolling complete")
 
 
-# ---------------------------------------------------------------------------
-# Pagination
-# ---------------------------------------------------------------------------
+# ═══════════════════════════════════════════════════════════════════════════════
+# PAGINATION
+# ═══════════════════════════════════════════════════════════════════════════════
 
 _PAGINATION_JS = r"""() => {
     function isEnabled(el) {
@@ -947,21 +965,31 @@ def _go_to_next_page(page: Page, cfg: Config) -> bool:
     return False
 
 
-# ---------------------------------------------------------------------------
-# BrowserSession  — the main context manager used by main.py
-# ---------------------------------------------------------------------------
+# ═══════════════════════════════════════════════════════════════════════════════
+# BrowserSession — PUBLIC API (used by main.py)
+# ═══════════════════════════════════════════════════════════════════════════════
 
 class BrowserSession:
     """
-    Manages the full Playwright lifecycle as a context manager.
+    Context manager encapsulating the full Playwright browser lifecycle.
 
-    Usage:
+    Responsibilities:
+        - Launch stealth-patched Chromium
+        - Restore/persist session state (cookies + localStorage)
+        - Navigate, login, search, scroll, paginate
+        - Collect image metadata from the grid
+        - Click, download, and verify individual images
+
+    Usage::
+
         with BrowserSession(cfg) as session:
             session.navigate(cfg.base_url)
+            session.dismiss_cookies()
             session.maybe_login()
             session.search(cfg.search_query)
             session.scroll()
-            page = session.page
+            metas = session.collect_page_image_metas()
+            records = session.download_selected_images(...)
     """
 
     def __init__(self, cfg: Config) -> None:
@@ -1159,11 +1187,25 @@ class BrowserSession:
 
     def collect_page_image_metas(self) -> list[dict]:
         """
-        Collect element references + metadata from the current page.
-        Does NOT click or download anything.
+        Collect element references + metadata from the currently-loaded page.
 
-        Deduplicates by card href and skips stock IDs already in
-        self._seen_stock_ids (set by init_download_state).
+        This is a READ-ONLY operation — it does NOT click or download anything.
+        It captures Playwright element handles along with their thumbnail URLs and
+        stock IDs for later use in download_selected_images().
+
+        Deduplication layers:
+          - By card href (same element won't be counted twice)
+          - By stock_id (images already downloaded/in Drive are skipped)
+          - By page (same stock_id appearing twice on one page is deduplicated)
+
+        Filters out:
+          - Lazy-load placeholder/spacer images
+          - Video and audio cards (detected via URL, data-attrs, and play buttons)
+
+        Returns:
+            List of dicts: {el, thumb_url, title, stock_id}
+            where `el` is a Playwright ElementHandle (may go stale — see
+            download_selected_images for the re-location strategy).
 
         Returns list of dicts: {el, thumb_url, title, stock_id}.
         """
@@ -1331,16 +1373,29 @@ class BrowserSession:
         downloaded_so_far: int,
     ) -> list[dict]:
         """
-        Click and download only the pre-approved images.
+        Click and download only LLM-approved images from the search grid.
 
-        approved_metas: output of collect_page_image_metas() already filtered
-            by the LLM pre-screener.  Each dict must have keys:
-            el, thumb_url, title, stock_id.
+        This is the most complex method in the pipeline.  For each approved image it:
+          1. Re-locates the card element by stock_id in the live DOM (prevents stale refs)
+          2. Clicks the card to open the detail/download panel
+          3. Falls back to direct URL navigation if the panel doesn't open
+          4. Verifies the opened asset_id matches the expected stock_id
+          5. Triggers the download and saves the file
+          6. Post-download: verifies the filename's stock_id matches expected
 
-        Dedup state (self._seen_stock_ids, self._saved_filenames) is updated
-        in-place so duplicates are caught across pages.
+        Args:
+            approved_metas: Output of collect_page_image_metas(), filtered by scorer.
+                            Each dict has keys: el, thumb_url, title, stock_id.
+            dest_dir:       Destination folder for saved images.
+            max_count:      Global download limit.
+            downloaded_so_far: How many images have been downloaded before this call.
 
-        Returns list of {file_path, title, url} records.
+        Returns:
+            List of dicts with {file_path, title, url, stock_id} for each saved image.
+
+        Side Effects:
+            Updates self._seen_stock_ids and self._saved_filenames in-place
+            so duplicates are caught across pages within the same run.
         """
         _DL_SELECTORS = [
             # NOTE: 'button[data-testid="download-comp-button"]' is intentionally
@@ -1605,8 +1660,12 @@ class BrowserSession:
                 # and may not have completed within the 300ms stabilization above.
                 if stock_id:
                     try:
+                        # Capture stock_id by value (default arg) to avoid closure pitfalls.
+                        # Check for our SPECIFIC asset_id first; fall back to any asset_id
+                        # appearing (means the SPA navigated somewhere — correction code
+                        # below will handle a mismatch).
                         self.page.wait_for_url(
-                            lambda u: stock_id in u or 'asset_id' in u,
+                            lambda u, _sid=stock_id: f'asset_id={_sid}' in u or 'asset_id=' in u,
                             timeout=3_000,
                         )
                     except PWTimeout:
@@ -2065,13 +2124,113 @@ class BrowserSession:
                     if stock_id and _fn_stock_id != stock_id:
                         log.warning(
                             "[MISMATCH] %d — LLM scored stock %s but downloaded file is stock %s "
-                            "(DOM element recycling). Discarding wrong file.",
+                            "(DOM element recycling). Discarding wrong file — retrying via direct navigation.",
                             i + 1, stock_id, _fn_stock_id,
                         )
                         try:
                             _dl_obj.cancel()
                         except Exception:
                             pass
+
+                        # ── RETRY: navigate directly to the correct asset ─────────
+                        # The grid click landed on the wrong image due to DOM recycling.
+                        # Bypass the grid entirely and load the correct asset page by URL.
+                        _retry_direct_url = f"{self.cfg.base_url.rstrip('/')}/?asset_id={stock_id}"
+                        _retry_success = False
+                        try:
+                            self.page.goto(_retry_direct_url, timeout=15_000)
+                            self.page.wait_for_selector(_PANEL_READY, timeout=8_000)
+                            self.page.wait_for_timeout(500)
+                            _dismiss_generic_popups(self.page)
+
+                            # Re-locate and click the download button
+                            _retry_dl_btn = None
+                            for _retry_sel in _DL_SELECTORS:
+                                try:
+                                    _rbtn = self.page.locator(_retry_sel).first
+                                    if _rbtn.is_visible(timeout=2_000) and _rbtn.is_enabled():
+                                        _retry_dl_btn = _rbtn
+                                        break
+                                except (PWTimeout, Exception):
+                                    continue
+
+                            if _retry_dl_btn:
+                                with self.page.expect_download(timeout=15_000) as _retry_dl_info:
+                                    _retry_dl_btn.click()
+                                    # Handle confirmation dialogs
+                                    try:
+                                        _c = self.page.wait_for_selector(
+                                            '[role="dialog"] button:has-text("Re-download"):visible, '
+                                            '[role="dialog"] button:has-text("Download"):visible, '
+                                            '[class*="modal" i] button:has-text("Download"):visible',
+                                            timeout=3_000,
+                                        )
+                                        if _c:
+                                            _c.click()
+                                    except PWTimeout:
+                                        pass
+                                    # Handle "Your asset is ready" upsell modal —
+                                    # its close button must be clicked to release
+                                    # the actual file delivery.
+                                    try:
+                                        _ar = self.page.wait_for_selector(
+                                            '[role="dialog"]:has-text("Your asset is ready") [aria-label="Close"], '
+                                            '[role="dialog"]:has-text("Download has been requested") [aria-label="Close"], '
+                                            '[role="dialog"]:has-text("Also included in your subscription") [aria-label="Close"]',
+                                            timeout=2_500,
+                                        )
+                                        if _ar:
+                                            _ar.click()
+                                    except PWTimeout:
+                                        pass
+                                    except Exception:
+                                        pass
+                                _retry_dl = _retry_dl_info.value
+                                _retry_fail = _retry_dl.failure()
+                                if not _retry_fail:
+                                    _retry_fn = _retry_dl.suggested_filename or f"adobe_stock_{stock_id}.jpg"
+                                    # Verify the retry download matches
+                                    _retry_fn_m = _ADOBE_ID_RE.search(_retry_fn)
+                                    _retry_fn_id = _retry_fn_m.group(1) if _retry_fn_m else ""
+                                    if _retry_fn_id == stock_id or not _retry_fn_id:
+                                        _retry_dest = dest_dir / _retry_fn
+                                        if _retry_fn not in self._saved_filenames:
+                                            _retry_dl.save_as(str(_retry_dest))
+                                            self._saved_filenames.add(_retry_fn)
+                                            self._seen_stock_ids.add(stock_id)
+                                            log.info(
+                                                "[%04d] SAVED (retry) %s  (%s)",
+                                                downloaded_so_far + len(results) + 1,
+                                                _retry_fn, title or "no title",
+                                            )
+                                            results.append({
+                                                "file_path": _retry_dest,
+                                                "title": title,
+                                                "url": thumb_url,
+                                                "stock_id": stock_id,
+                                            })
+                                            _retry_success = True
+                                    else:
+                                        log.warning(
+                                            "[MISMATCH-RETRY] %d — direct nav also returned wrong stock %s (expected %s). Giving up.",
+                                            i + 1, _retry_fn_id, stock_id,
+                                        )
+                                        try:
+                                            _retry_dl.cancel()
+                                        except Exception:
+                                            pass
+                        except PWTimeout:
+                            log.info("[MISMATCH-RETRY] %d — direct navigation timeout for stock %s", i + 1, stock_id)
+                        except Exception as _retry_exc:
+                            log.info("[MISMATCH-RETRY] %d — direct navigation failed for stock %s: %s", i + 1, stock_id, _retry_exc)
+
+                        # Close panel and cool off regardless of retry outcome
+                        try:
+                            self.page.keyboard.press("Escape")
+                        except Exception:
+                            pass
+                        if _retry_success:
+                            human_delay(3.0, 3.8)
                         continue
                     if _fn_stock_id in self._seen_stock_ids:
                         log.info("[SKIP] %d — stock ID %s already in Drive/disk (caught via filename)",

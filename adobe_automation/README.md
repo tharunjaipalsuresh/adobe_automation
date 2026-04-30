@@ -1,22 +1,58 @@
 # Adobe Stock Image Automation
 
-Automatically searches Adobe Stock, downloads licensed images via browser, scores them with AI, embeds metadata into the JPEG, and uploads passing images to Google Drive.
+Automatically searches Adobe Stock, downloads licensed images via browser automation, scores them with AI vision, embeds metadata into JPEG EXIF, and uploads passing images to Google Drive with a styled Excel report.
 
-## Flow
+## Architecture
 
 ```
-Search Adobe Stock
-      ↓
-Click Download on each image card (browser automation)
-      ↓
-AI Quality Scoring (OpenAI vision — scores 1–10)
-      ↓
-Rejected images → DOWNLOAD_FOLDER/rejected/
-      ↓
-Passing images → EXIF metadata embedded + file renamed
-      ↓
-Upload to Google Drive
+┌─────────────────────────────────────────────────────────────────┐
+│                         main.py                                  │
+│  Orchestrates the full pipeline: config → browser → report       │
+└────────┬────────────────┬──────────────┬──────────────┬─────────┘
+         │                │              │              │
+    config.py        browser.py     scorer.py     upload_file.py
+    (.env loader)    (Playwright)   (OpenAI LLM)  (Google Drive)
+         │                │              │              │
+         │           extractors.py       │         report.py
+         │           (URL parsing)       │         (Excel gen)
+         │                │              │              │
+         └───── utils.py (shared helpers: delays, filenames, URLs) ─┘
+                          │
+                     metadata.py
+                     (EXIF embed + rename)
 ```
+
+## Pipeline Flow
+
+```
+1. Load config (.env)
+         ↓
+2. Pre-check Google Drive (skip already-uploaded stock IDs)
+         ↓
+3. Launch stealth Chromium → Login → Search
+         ↓
+4. For each results page:
+   ┌─ Scroll to load all thumbnails
+   ├─ Collect metadata (stock_id, thumb_url, title)
+   ├─ LLM pre-screen each thumbnail (reject before download)
+   ├─ Re-locate element by stock_id in live DOM (prevent stale refs)
+   ├─ Click → Download → Verify stock_id matches filename
+   └─ Direct URL navigation fallback if grid click fails
+         ↓
+5. Embed EXIF metadata + rename files
+         ↓
+6. Upload to Google Drive (with dedup by stock_id)
+         ↓
+7. Generate Excel report with thumbnails + Drive links
+```
+
+## Key Safety Features
+
+- **DOM element recycling protection**: Adobe's virtualized grid recycles DOM nodes during scroll. The tool re-locates elements by stock_id before clicking, and verifies the downloaded file matches the expected stock_id.
+- **Direct navigation fallback**: If grid clicks fail (stale elements), navigates directly to `?asset_id={id}`.
+- **CAPTCHA detection**: Stops and informs the user — never attempts bypass.
+- **Fail-open scoring**: API errors include the image rather than silently dropping it.
+- **Multi-layer dedup**: Disk + Drive + in-memory sets prevent re-downloads.
 
 ---
 

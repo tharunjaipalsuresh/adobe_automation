@@ -1,5 +1,13 @@
 """
-utils.py — Shared helpers: logging, delays, safe filenames, URL checks.
+utils.py \u2014 Shared utility functions used across the pipeline.
+
+Contents:
+  \u2022 setup_logging()         \u2014 Timestamped console logging config
+  \u2022 human_delay()           \u2014 Random sleep to mimic human cadence
+  \u2022 safe_filename()         \u2014 Sanitise strings for filesystem use
+  \u2022 filename_from_url()     \u2014 Extract a safe filename from a URL
+  \u2022 upgrade_adobe_image_url() \u2014 Rewrite CDN URLs for larger previews
+  \u2022 is_valid_image_url()    \u2014 Filter tracking pixels and invalid URLs
 """
 
 from __future__ import annotations

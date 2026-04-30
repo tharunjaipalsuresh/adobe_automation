@@ -1,7 +1,10 @@
 """
-main.py — Entry point. Orchestrates config → browser download → score → report.
+main.py — Entry point for the Adobe Stock Image Automation Tool.
 
-Run:
+Orchestrates the full pipeline:
+    Config → Browser → LLM Scoring → Download → Metadata → Upload → Report
+
+Usage:
     python main.py
 
 Prerequisites:
@@ -9,22 +12,17 @@ Prerequisites:
     playwright install chromium
 
 Environment:
-    Copy .env.example to .env and fill in BASE_URL, SEARCH_QUERY, DOWNLOAD_FOLDER, etc.
+    Copy .env.example to .env and fill in BASE_URL, SEARCH_QUERY, etc.
 
-Flow:
-    1.  Load config from .env
-    2.  Drive pre-check — fetch stock IDs already uploaded (skip re-downloads)
-    3.  Launch browser (stealth, session-aware)
-    4.  Navigate → dismiss cookies → login → search
-    5.  For each page:
-        a. Scroll to load all images
-        b. Collect all image thumbnail URLs (no clicking)
-        c. LLM pre-screen each thumbnail URL — reject unsuitable images BEFORE download
-        d. Download only the LLM-approved images
-    6.  Browser closes
-    7.  JSON sidecar written for every saved image (using pre-screen AI metadata)
-    8.  Upload to Google Drive
-    9.  Final report
+Multi-Keyword Flow
+──────────────────
+    SEARCH_QUERY is a comma-separated list of keywords (e.g. "dubai,dubai beach,dubai marina").
+    MAX_IMAGES is the per-keyword limit (e.g. 15).
+
+    For each keyword the tool runs the full cycle:
+        search → scroll → score → download → metadata → upload to Drive
+
+    A single Excel report is generated at the end covering ALL keywords.
 """
 
 from __future__ import annotations
@@ -38,224 +36,52 @@ from browser import BrowserSession
 from extractors import ImageResult
 from scorer import filter_images
 from metadata import save_metadata
-from upload_file import upload_to_drive, get_drive_stock_ids
-from report import write_excel_report
+from upload_file import upload_to_drive, update_drive_file, get_drive_stock_ids
+from report import write_excel_report, read_existing_report
 from utils import setup_logging
 
 
-def main() -> int:
-    setup_logging(logging.INFO)
-    log = logging.getLogger("adobe_tool.main")
-
-    # -------------------------------------------------------------------------
-    # 1. Load config
-    # -------------------------------------------------------------------------
-    try:
-        cfg = load_config()
-    except EnvironmentError as exc:
-        print(f"Configuration error: {exc}", file=sys.stderr)
-        return 1
-
-    log.info("=" * 64)
-    log.info("Adobe Stock Image Tool")
-    log.info("  URL    : %s", cfg.base_url)
-    log.info("  Query  : %s", cfg.search_query)
-    log.info("  Limit  : %d images", cfg.max_images)
-    log.info("  Folder : %s", cfg.download_folder)
-    log.info("  Login  : %s", "yes" if cfg.has_login else "no (anonymous)")
-    log.info("=" * 64)
-
-    download_records: list[dict] = []
-    # Maps stock_id → enriched ImageResult from the LLM pre-screen.
-    # Keyed by stock_id (stable identifier) rather than thumbnail URL
-    # (which can change between collection and download due to CDN rewrites).
-    pre_screen_map: dict[str, ImageResult] = {}
-    # Secondary map: thumbnail URL → stock_id, for images where stock_id
-    # was not available during collection but might be resolved later.
-    url_to_stock_id: dict[str, str] = {}
-
-    # -------------------------------------------------------------------------
-    # 2. Drive pre-check — fetch all stock IDs already uploaded so the browser
-    #    phase can skip those images entirely (no click, no download, no scoring).
-    # -------------------------------------------------------------------------
-    drive_stock_ids = get_drive_stock_ids()
-
-    # -------------------------------------------------------------------------
-    # 3–5. Browser phase
-    # -------------------------------------------------------------------------
-    try:
-        with BrowserSession(cfg) as session:
-            session.navigate(cfg.base_url)
-            session.dismiss_cookies()
-            session.check_captcha()
-            session.maybe_login()
-            session.dismiss_popups()   # clear any stale payment/purchase modal after login
-            session.search(cfg.search_query)
-            session.check_captcha()
-
-            # Initialise dedup state once (persists across pages)
-            session.init_download_state(cfg.download_folder, drive_stock_ids)
-
-            page_num = 1
-            while page_num <= cfg.max_pages:
-                session.scroll()
-
-                # ── Phase A: collect thumbnail URLs, no clicking ───────────
-                metas = session.collect_page_image_metas()
-
-                # Build URL → stock_id lookup for this page (used in step 6 match)
-                _page_url_sid: dict[str, str] = {
-                    m["thumb_url"]: m["stock_id"]
-                    for m in metas
-                    if m["thumb_url"] and m["stock_id"]
-                }
-                url_to_stock_id.update(_page_url_sid)
-
-                # ── Phase B+C: SEQUENTIAL per-image processing ─────────────
-                # For each image:
-                #   1. Drive dedup
-                #   2. LLM call (single image)
-                #   3. If approved → download immediately
-                #   4. Move to next image
-                # Slower than batch (no parallelism) but trivial to follow in logs.
-                page_passed = page_rejected = page_errors = 0
-                page_downloaded = 0
-
-                for i, m in enumerate(metas, start=1):
-                    if len(download_records) >= cfg.max_images:
-                        break
-
-                    if not m["thumb_url"]:
-                        continue
-
-                    # Step 1 — Drive dedup (defensive; collect_page_image_metas
-                    # already does this, but double-check by stock_id here too)
-                    sid = m.get("stock_id", "")
-                    if sid and sid in drive_stock_ids:
-                        log.info(
-                            "Page %d, image %d/%d — [SKIP-DRIVE] stock %s",
-                            page_num, i, len(metas), sid,
-                        )
-                        continue
-
-                    # Step 2 — LLM call (single image)
-                    log.info(
-                        "Page %d, image %d/%d — scoring: %s",
-                        page_num, i, len(metas),
-                        (m["title"] or m["thumb_url"][:60])[:80],
-                    )
-                    item = ImageResult(url=m["thumb_url"], title=m["title"])
-                    approved, _ = filter_images([item], cfg, thumbnail_mode=True)
-
-                    if not approved:
-                        log.info(
-                            "Page %d, image %d/%d — [LLM REJECT] %s",
-                            page_num, i, len(metas),
-                            (m["title"] or m["thumb_url"][:60])[:80],
-                        )
-                        page_rejected += 1
-                        continue
-
-                    # Save enriched metadata for the post-download match step
-                    pre_item = approved[0]
-                    if sid:
-                        pre_screen_map[sid] = pre_item
-                    else:
-                        pre_screen_map[m["thumb_url"]] = pre_item
-
-                    if pre_item.validation_score == 0:
-                        # Fail-open path inside filter_images — API errored but
-                        # included the item anyway.  Count it as an error here.
-                        page_errors += 1
-                    else:
-                        page_passed += 1
-
-                    # Step 3 — Download this single image now
-                    new_records = session.download_selected_images(
-                        approved_metas=[m],
-                        dest_dir=cfg.download_folder,
-                        max_count=cfg.max_images,
-                        downloaded_so_far=len(download_records),
-                    )
-                    if new_records:
-                        download_records.extend(new_records)
-                        page_downloaded += len(new_records)
-
-                log.info(
-                    "Page %d/%d — sequential: %d passed / %d LLM-rejected / %d errors / "
-                    "%d downloaded this page (total downloaded: %d)",
-                    page_num, cfg.max_pages,
-                    page_passed, page_rejected, page_errors,
-                    page_downloaded, len(download_records),
-                )
-
-                if len(download_records) >= cfg.max_images:
-                    log.info("Reached download limit (%d) — stopping pagination", cfg.max_images)
-                    break
-
-                if not session.has_next_page():
-                    log.info("No further pages after page %d", page_num)
-                    break
-
-                session.next_page()
-                session.check_captcha()
-                page_num += 1
-
-    except RuntimeError as exc:
-        log.error("%s", exc)
-        return 1
-    except KeyboardInterrupt:
-        log.info("Interrupted by user — continuing with %d downloaded images", len(download_records))
-    except Exception as exc:
-        log.exception("Unexpected browser error: %s", exc)
-        return 1
-
+def _process_keyword_downloads(
+    download_records: list[dict],
+    pre_screen_map: dict[str, ImageResult],
+    cfg,
+    log,
+    keyword: str,
+) -> list[tuple]:
+    """
+    Post-download pipeline for one keyword's batch of images:
+    match LLM metadata → write EXIF → upload to Drive.
+    Returns list of (ImageResult, drive_link) tuples for the report.
+    """
     if not download_records:
-        log.warning("No images were downloaded. Check selectors or login status.")
-        return 0
+        return []
 
-    log.info("Browser phase complete — %d images downloaded to %s",
-             len(download_records), cfg.download_folder)
-
-    # -------------------------------------------------------------------------
-    # 6. Build final ImageResult list, enriched with LLM pre-screen metadata.
-    #    Lookup uses stock_id (stable) with URL fallback.
-    # -------------------------------------------------------------------------
+    # ── Match downloads to LLM pre-screen metadata ────────────────────────
     images: list[ImageResult] = []
     _matched = 0
     for r in download_records:
         sid = r.get("stock_id", "")
         pre = None
-        # Primary lookup: by stock_id (stable, survives URL rewrites)
         if sid:
             pre = pre_screen_map.get(sid)
-        # Fallback: by thumbnail URL (for images without a stock_id)
         if pre is None:
             pre = pre_screen_map.get(r["url"])
-
         if pre and pre.validation_score > 0:
             images.append(replace(pre, file_path=r["file_path"]))
             _matched += 1
         else:
-            # Fail-open record (API error during pre-screen) — include without metadata
             images.append(ImageResult(
                 url=r["url"],
                 file_path=r["file_path"],
                 title=r["title"],
             ))
 
-    log.info("Metadata lookup: %d/%d download records matched pre-screen data",
-             _matched, len(download_records))
+    log.info("[%s] Metadata lookup: %d/%d download records matched pre-screen data",
+             keyword, _matched, len(download_records))
 
-    if not images:
-        log.warning("No images to process after download phase.")
-        return 0
-
-    # -------------------------------------------------------------------------
-    # 7. Write JSON sidecars and upload to Drive
-    # -------------------------------------------------------------------------
+    # ── Write EXIF + Upload to Drive ──────────────────────────────────────
+    upload_rows: list[tuple] = []
     uploaded = 0
-    upload_rows: list[tuple] = []   # (ImageResult, drive_link)
     for item in images:
         if item.file_path and item.file_path.exists():
             item.file_path = save_metadata(item.file_path, item)
@@ -264,30 +90,218 @@ def main() -> int:
                 uploaded += 1
                 upload_rows.append((item, link))
 
-    # -------------------------------------------------------------------------
-    # 8. Excel report
-    # -------------------------------------------------------------------------
-    # Append the destination (first segment of the search query) to the report
-    # name so each run produces its own file: upload_report_dubai.xlsx, etc.
+    log.info("[%s] Uploaded %d/%d images to Drive", keyword, uploaded, len(images))
+    return upload_rows
+
+
+def main() -> int:
+    """Run the full Adobe Stock image automation pipeline. Returns exit code."""
+    setup_logging(logging.INFO)
+    log = logging.getLogger("adobe_tool.main")
+
+    # ═══════════════════════════════════════════════════════════════════════════
+    # STAGE 1: Configuration
+    # ═══════════════════════════════════════════════════════════════════════════
+    try:
+        cfg = load_config()
+    except EnvironmentError as exc:
+        print(f"Configuration error: {exc}", file=sys.stderr)
+        return 1
+
+    # Split SEARCH_QUERY into individual keywords
+    keywords = [kw.strip() for kw in cfg.search_query.split(",") if kw.strip()]
+    if not keywords:
+        print("SEARCH_QUERY is empty — nothing to search.", file=sys.stderr)
+        return 1
+
+    log.info("=" * 64)
+    log.info("Adobe Stock Image Tool")
+    log.info("  URL      : %s", cfg.base_url)
+    log.info("  Keywords : %s", keywords)
+    log.info("  Per-kw   : %d images each", cfg.max_images)
+    log.info("  Total    : up to %d images", cfg.max_images * len(keywords))
+    log.info("  Folder   : %s", cfg.download_folder)
+    log.info("  Login    : %s", "yes" if cfg.has_login else "no (anonymous)")
+    log.info("=" * 64)
+
+    # ═══════════════════════════════════════════════════════════════════════════
+    # STAGE 2: Drive Pre-Check (skip already-uploaded images)
+    # ═══════════════════════════════════════════════════════════════════════════
+    drive_stock_ids = get_drive_stock_ids()
+
+    # Accumulate upload rows across ALL keywords for a single final report
+    all_upload_rows: list[tuple] = []
+    total_downloaded = 0
+
+    # ═══════════════════════════════════════════════════════════════════════════
+    # STAGE 3–7: Per-Keyword Loop
+    # ═══════════════════════════════════════════════════════════════════════════
+    try:
+        with BrowserSession(cfg) as session:
+            session.navigate(cfg.base_url)
+            session.dismiss_cookies()
+            session.check_captcha()
+            session.maybe_login()
+            session.dismiss_popups()
+
+            # Initialise dedup state once (persists across ALL keywords)
+            session.init_download_state(cfg.download_folder, drive_stock_ids)
+
+            for kw_idx, keyword in enumerate(keywords, start=1):
+                log.info("─" * 64)
+                log.info("KEYWORD %d/%d: \"%s\"  (limit: %d images)",
+                         kw_idx, len(keywords), keyword, cfg.max_images)
+                log.info("─" * 64)
+
+                # ── Search for this keyword ────────────────────────────────
+                session.search(keyword)
+                session.check_captcha()
+
+                # Per-keyword state
+                kw_download_records: list[dict] = []
+                kw_pre_screen_map: dict[str, ImageResult] = {}
+
+                page_num = 1
+                while page_num <= cfg.max_pages:
+                    session.scroll()
+
+                    metas = session.collect_page_image_metas()
+
+                    # ── Sequential per-image: score → download ─────────────
+                    page_passed = page_rejected = page_errors = 0
+                    page_downloaded = 0
+
+                    for i, m in enumerate(metas, start=1):
+                        if len(kw_download_records) >= cfg.max_images:
+                            break
+
+                        if not m["thumb_url"]:
+                            continue
+
+                        sid = m.get("stock_id", "")
+                        if sid and sid in drive_stock_ids:
+                            log.info(
+                                "[%s] Page %d, image %d/%d — [SKIP-DRIVE] stock %s",
+                                keyword, page_num, i, len(metas), sid,
+                            )
+                            continue
+
+                        log.info(
+                            "[%s] Page %d, image %d/%d — scoring: %s",
+                            keyword, page_num, i, len(metas),
+                            (m["title"] or m["thumb_url"][:60])[:80],
+                        )
+                        item = ImageResult(url=m["thumb_url"], title=m["title"])
+                        approved, _ = filter_images([item], cfg, thumbnail_mode=True)
+
+                        if not approved:
+                            log.info(
+                                "[%s] Page %d, image %d/%d — [LLM REJECT] %s",
+                                keyword, page_num, i, len(metas),
+                                (m["title"] or m["thumb_url"][:60])[:80],
+                            )
+                            page_rejected += 1
+                            continue
+
+                        pre_item = approved[0]
+                        if sid:
+                            kw_pre_screen_map[sid] = pre_item
+                        else:
+                            kw_pre_screen_map[m["thumb_url"]] = pre_item
+
+                        if pre_item.validation_score == 0:
+                            page_errors += 1
+                        else:
+                            page_passed += 1
+
+                        new_records = session.download_selected_images(
+                            approved_metas=[m],
+                            dest_dir=cfg.download_folder,
+                            max_count=cfg.max_images,
+                            downloaded_so_far=len(kw_download_records),
+                        )
+                        if new_records:
+                            kw_download_records.extend(new_records)
+                            page_downloaded += len(new_records)
+
+                    log.info(
+                        "[%s] Page %d/%d — %d passed / %d rejected / %d errors / "
+                        "%d downloaded (keyword total: %d)",
+                        keyword, page_num, cfg.max_pages,
+                        page_passed, page_rejected, page_errors,
+                        page_downloaded, len(kw_download_records),
+                    )
+
+                    if len(kw_download_records) >= cfg.max_images:
+                        log.info("[%s] Reached per-keyword limit (%d) — moving to next keyword",
+                                 keyword, cfg.max_images)
+                        break
+
+                    if not session.has_next_page():
+                        log.info("[%s] No further pages after page %d", keyword, page_num)
+                        break
+
+                    session.next_page()
+                    session.check_captcha()
+                    page_num += 1
+
+                # ── Post-download: metadata + upload for this keyword ──────
+                log.info("[%s] Keyword complete — %d images downloaded", keyword, len(kw_download_records))
+                total_downloaded += len(kw_download_records)
+
+                kw_upload_rows = _process_keyword_downloads(
+                    kw_download_records, kw_pre_screen_map, cfg, log, keyword,
+                )
+                all_upload_rows.extend(kw_upload_rows)
+
+                # Update drive_stock_ids so the next keyword skips freshly-uploaded images
+                for _, link in kw_upload_rows:
+                    pass  # dedup already handled by session._seen_stock_ids
+                for r in kw_download_records:
+                    sid = r.get("stock_id", "")
+                    if sid:
+                        drive_stock_ids.add(sid)
+
+    except RuntimeError as exc:
+        log.error("%s", exc)
+        return 1
+    except KeyboardInterrupt:
+        log.info("Interrupted by user — continuing with %d downloaded images", total_downloaded)
+    except Exception as exc:
+        log.exception("Unexpected browser error: %s", exc)
+        return 1
+
+    if total_downloaded == 0 and not all_upload_rows:
+        log.warning("No images were downloaded. Check selectors or login status.")
+        return 0
+
+    log.info("All keywords complete — %d total images downloaded", total_downloaded)
+
+    # ═══════════════════════════════════════════════════════════════════════════
+    # STAGE 8: Excel Report (single report for ALL keywords)
+    # ═══════════════════════════════════════════════════════════════════════════
     _dest_slug = (
-        (cfg.search_query or "").split(",")[0].strip().lower().replace(" ", "_")
-    ) or "run"
+        keywords[0].strip().lower().replace(" ", "_")
+    ) if keywords else "run"
     report_path = cfg.download_folder / f"upload_report_{_dest_slug}.xlsx"
     report_drive_link: str | None = None
-    if upload_rows:
-        write_excel_report(upload_rows, report_path)
-        report_drive_link = upload_to_drive(report_path)
-        if report_drive_link:
-            log.info("Excel report uploaded → Drive: %s", report_drive_link)
 
-    # -------------------------------------------------------------------------
-    # 9. Final report
-    # -------------------------------------------------------------------------
+    existing_report_rows = read_existing_report(report_path)
+
+    if all_upload_rows or existing_report_rows:
+        write_excel_report(all_upload_rows, report_path, existing_rows=existing_report_rows)
+        report_drive_link = update_drive_file(report_path)
+        if report_drive_link:
+            log.info("Excel report uploaded/updated → Drive: %s", report_drive_link)
+
+    # ═══════════════════════════════════════════════════════════════════════════
+    # STAGE 9: Summary
+    # ═══════════════════════════════════════════════════════════════════════════
     log.info("=" * 64)
     log.info("Done.")
-    log.info("  Downloaded : %d", len(download_records))
-    log.info("  AI matched : %d", _matched)
-    log.info("  Uploaded   : %d  → Google Drive", uploaded)
+    log.info("  Keywords   : %d", len(keywords))
+    log.info("  Downloaded : %d", total_downloaded)
+    log.info("  Uploaded   : %d  → Google Drive", len(all_upload_rows))
     if report_drive_link:
         log.info("  Report     : %s", report_drive_link)
     else:

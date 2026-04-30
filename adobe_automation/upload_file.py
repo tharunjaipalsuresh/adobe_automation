@@ -1,10 +1,16 @@
 """
-upload_file.py — Upload passing images to Google Drive.
+upload_file.py — Google Drive upload with intelligent deduplication.
+
+Handles:
+  • OAuth2 authentication (auto-refresh + local server flow)
+  • Duplicate detection by exact filename AND by stock_id prefix
+  • Pre-check listing (bulk fetch all IDs already in Drive at startup)
+  • Resumable uploads for large files
 
 Config via .env:
-  GDRIVE_CLIENT_SECRET  path to OAuth client JSON  (default: client_json.json)
-  GDRIVE_TOKEN_FILE     path to cached token        (default: token.json)
-  GDRIVE_FOLDER_ID      destination folder ID       (required to upload)
+  GDRIVE_CLIENT_SECRET  — path to OAuth client JSON  (default: client_json.json)
+  GDRIVE_TOKEN_FILE     — path to cached token        (default: token.json)
+  GDRIVE_FOLDER_ID      — destination folder ID       (required to upload)
 """
 
 from __future__ import annotations
@@ -258,4 +264,76 @@ def upload_to_drive(local_path: Path, folder_id: str = _FOLDER_ID) -> str | None
         return None
     except Exception as exc:
         log.warning("Drive upload error for %s: %s", local_path.name, exc)
+        return None
+
+
+def update_drive_file(local_path: Path, folder_id: str = _FOLDER_ID) -> str | None:
+    """
+    Upload a file to Drive, REPLACING any existing file with the same name.
+
+    Unlike upload_to_drive() which skips if the file exists, this function
+    updates the content of the existing file in-place (preserving its Drive ID,
+    permissions, and shareable link).  Used for the Excel report which must
+    always reflect the latest combined state.
+
+    Returns the webViewLink on success, None on failure.
+    """
+    if not folder_id:
+        log.warning("GDRIVE_FOLDER_ID not set — skipping upload for %s", local_path.name)
+        return None
+
+    if not local_path.exists():
+        log.warning("File not found for upload: %s", local_path)
+        return None
+
+    try:
+        service = _get_service()
+
+        # Check if the file already exists in Drive
+        safe_name = local_path.name.replace("'", "\\'")
+        query = (
+            f"name = '{safe_name}' "
+            f"and '{folder_id}' in parents "
+            f"and trashed = false"
+        )
+        resp = service.files().list(
+            q=query,
+            fields="files(id, name, webViewLink)",
+            pageSize=1,
+            supportsAllDrives=True,
+            includeItemsFromAllDrives=True,
+        ).execute()
+        existing_files = resp.get("files", [])
+
+        mime = mimetypes.guess_type(str(local_path))[0] or "application/octet-stream"
+        media = MediaFileUpload(str(local_path), mimetype=mime, resumable=True)
+
+        if existing_files:
+            # Update existing file content (preserves ID, link, permissions)
+            file_id = existing_files[0]["id"]
+            file = service.files().update(
+                fileId=file_id,
+                media_body=media,
+                fields="id, name, webViewLink",
+                supportsAllDrives=True,
+            ).execute()
+            log.info("Updated in Drive: %s  (%s)", file["name"], file.get("webViewLink", ""))
+            return file.get("webViewLink")
+        else:
+            # First time — create new file
+            metadata = {"name": local_path.name, "parents": [folder_id]}
+            file = service.files().create(
+                body=metadata,
+                media_body=media,
+                fields="id, name, webViewLink",
+                supportsAllDrives=True,
+            ).execute()
+            log.info("Uploaded → Drive: %s  (%s)", file["name"], file.get("webViewLink", ""))
+            return file.get("webViewLink")
+
+    except HttpError as exc:
+        log.warning("Drive upload/update failed for %s: %s", local_path.name, exc)
+        return None
+    except Exception as exc:
+        log.warning("Drive upload/update error for %s: %s", local_path.name, exc)
         return None

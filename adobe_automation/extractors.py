@@ -1,12 +1,15 @@
 """
-extractors.py — Pull image URLs (and optional titles) from a live Playwright page.
+extractors.py \u2014 Extract image URLs and titles from a live Playwright page.
 
-Strategy (most-specific → broadest):
-  1. data-src  (lazy-loaded images that haven't entered viewport yet)
-  2. src       (already-loaded thumbnails)
-  3. srcset    (responsive — take the highest-resolution variant)
+This module defines the ImageResult dataclass (used across the entire pipeline)
+and provides URL extraction from the search results DOM.
 
-All selectors come from Config so the caller can override them without
+URL Extraction Strategy (most-specific \u2192 broadest):
+  1. data-src  (lazy-loaded images not yet in viewport)
+  2. srcset    (responsive \u2014 take the highest-resolution variant)
+  3. src       (already-loaded thumbnails, may be low-res placeholder)
+
+All CSS selectors come from Config so they can be overridden via .env without
 touching this file.
 """
 
