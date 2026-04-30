@@ -67,7 +67,7 @@ def write_excel_report(
     # Column widths
     ws.column_dimensions["A"].width = 18   # preview
     ws.column_dimensions["B"].width = 50   # filename
-    ws.column_dimensions["C"].width = 14   # drive link
+    ws.column_dimensions["C"].width = 60   # drive link (full URL)
     ws.column_dimensions["D"].width = 50   # tags
     ws.column_dimensions["E"].width = 16   # category
     ws.column_dimensions["F"].width = 22   # destination
@@ -92,12 +92,12 @@ def write_excel_report(
         ws.cell(row=row_idx, column=2, value=item.file_path.name if item.file_path else item.title)
         ws.cell(row=row_idx, column=2).alignment = Alignment(vertical="center", wrap_text=True)
 
-        # Col C — Drive link (clickable)
-        link_cell = ws.cell(row=row_idx, column=3, value="Open ↗")
+        # Col C — Drive link (full URL, still clickable)
+        link_cell = ws.cell(row=row_idx, column=3, value=drive_link or "")
         if drive_link:
             link_cell.hyperlink = drive_link
             link_cell.font = Font(color="0563C1", underline="single")
-        link_cell.alignment = Alignment(horizontal="center", vertical="center")
+        link_cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
 
         # Col D — tags
         ws.cell(row=row_idx, column=4, value="; ".join(item.tags) if item.tags else "")

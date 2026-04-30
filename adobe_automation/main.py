@@ -265,9 +265,14 @@ def main() -> int:
     # -------------------------------------------------------------------------
     # 8. Excel report
     # -------------------------------------------------------------------------
+    # Append the destination (first segment of the search query) to the report
+    # name so each run produces its own file: upload_report_dubai.xlsx, etc.
+    _dest_slug = (
+        (cfg.search_query or "").split(",")[0].strip().lower().replace(" ", "_")
+    ) or "run"
+    report_path = cfg.download_folder / f"upload_report_{_dest_slug}.xlsx"
     report_drive_link: str | None = None
     if upload_rows:
-        report_path = cfg.download_folder / "upload_report.xlsx"
         write_excel_report(upload_rows, report_path)
         report_drive_link = upload_to_drive(report_path)
         if report_drive_link:
@@ -284,7 +289,7 @@ def main() -> int:
     if report_drive_link:
         log.info("  Report     : %s", report_drive_link)
     else:
-        log.info("  Report     : %s", cfg.download_folder / "upload_report.xlsx")
+        log.info("  Report     : %s", report_path)
     log.info("  Folder     : %s", cfg.download_folder.resolve())
     log.info("=" * 64)
 

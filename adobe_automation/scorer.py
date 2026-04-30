@@ -21,6 +21,7 @@ import base64
 import io
 import json
 import logging
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -420,22 +421,48 @@ def _score_one(item: ImageResult, cfg: Config, thumbnail_mode: bool = False) -> 
         "text": {"format": {"type": "json_object"}},
     }
 
-    try:
-        with httpx.Client(timeout=30.0) as client:
-            resp = client.post(
-                _OPENAI_URL,
-                headers={
-                    "Authorization": f"Bearer {cfg.openai_api_key}",
-                    "Content-Type": "application/json",
-                },
-                json=payload,
-            )
-            resp.raise_for_status()
-    except httpx.HTTPStatusError as exc:
-        log.warning("Scoring API HTTP %s for %s", exc.response.status_code, item.url[:70])
-        return None
-    except Exception as exc:
-        log.warning("Scoring request failed: %s", exc)
+    # Retry transient failures (rate limits, 5xx, network blips).  Without
+    # retries the fail-open path drops scoring metadata entirely, leaving
+    # blank rows in the final report whenever OpenAI hiccups.
+    _MAX_TRIES = max(1, cfg.max_retries)
+    resp = None
+    for _try in range(1, _MAX_TRIES + 1):
+        try:
+            with httpx.Client(timeout=30.0) as client:
+                resp = client.post(
+                    _OPENAI_URL,
+                    headers={
+                        "Authorization": f"Bearer {cfg.openai_api_key}",
+                        "Content-Type": "application/json",
+                    },
+                    json=payload,
+                )
+                resp.raise_for_status()
+            break  # success
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            # 4xx (auth, bad payload) won't fix itself — give up.
+            # 429 + 5xx are worth retrying with backoff.
+            if status not in (429,) and status < 500:
+                log.warning("Scoring API HTTP %s (no retry) for %s", status, item.url[:70])
+                return None
+            if _try == _MAX_TRIES:
+                log.warning("Scoring API HTTP %s after %d tries for %s",
+                            status, _MAX_TRIES, item.url[:70])
+                return None
+            backoff = (5.0 if status == 429 else 1.0) * (2 ** (_try - 1))
+            log.info("Scoring API HTTP %s — retry %d/%d in %.1fs",
+                     status, _try, _MAX_TRIES, backoff)
+            time.sleep(backoff)
+        except Exception as exc:
+            if _try == _MAX_TRIES:
+                log.warning("Scoring request failed after %d tries: %s", _MAX_TRIES, exc)
+                return None
+            backoff = 1.0 * (2 ** (_try - 1))
+            log.info("Scoring request failed (%s) — retry %d/%d in %.1fs",
+                     type(exc).__name__, _try, _MAX_TRIES, backoff)
+            time.sleep(backoff)
+    if resp is None:
         return None
 
     # Responses API: find the message output item (skip leading reasoning items)
