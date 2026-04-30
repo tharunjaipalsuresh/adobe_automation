@@ -8,6 +8,9 @@ token.json
 
 # ── Downloads & output ───────────────────────────────────────
 downloads/
+dubai/
+zurich/
+athens/
 *.jpeg
 *.jpg
 *.png
