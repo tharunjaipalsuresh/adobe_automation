@@ -36,7 +36,7 @@ from utils import upgrade_adobe_image_url
 log = logging.getLogger("adobe_tool.scorer")
 
 _OPENAI_URL = "https://api.openai.com/v1/responses"
-_MODEL = "gpt-4o-mini"
+_MODEL = "gpt-5"
 
 _SCORE_PROMPT = """You are a senior photo editor for a LUXURY travel magazine. Your job is to pick images that make a reader instantly understand WHERE this is and WHY they should go. The hero of every image is the destination — its sense of place — not just a clean composition.
 
@@ -267,7 +267,7 @@ class ImageScore:
         if self.vibrancy == "muted":
             self.suitable = False
 
-    def log_line(self, index: int, total: int) -> str:
+    def log_line(self, index: int, total: int, url: str = "") -> str:
         tag = "\033[32mPASS\033[0m" if self.suitable else "\033[31mSKIP\033[0m"
         flags = ""
         if self.people_visible:
@@ -280,7 +280,8 @@ class ImageScore:
             flags += " \033[33m[CLUTTER]\033[0m"
         issues = f"  — {', '.join(self.issues)}" if self.issues else ""
         dest = f"  [{self.destination}]" if self.destination else ""
-        return f"[{index:04d}/{total:04d}] {tag}  {self.score:.0f}/10{flags} — {self.reason}{dest}{issues}"
+        url_part = f"\n        → URL sent to LLM: {url}" if url else ""
+        return f"[{index:04d}/{total:04d}] {tag}  {self.score:.0f}/10{flags} — {self.reason}{dest}{issues}{url_part}"
 
 
 @dataclass
@@ -357,11 +358,47 @@ def _score_one(item: ImageResult, cfg: Config, thumbnail_mode: bool = False) -> 
             "\n  → Color: muted colours in thumbnail are usually vivid in the full file."
             "\n  → Sharpness: always worse in thumbnail — ignore unless image is pure noise."
             "\n"
-            "\nDEFAULT TO KEEP:"
-            "\n  → If you are uncertain, set suitable=true. A false KEEP costs seconds of download"
-            "\n    time. A false SKIP permanently loses a potentially great photo."
-            "\n  → Only set suitable=false if you are CONFIDENT the image fails (hard reject"
-            "\n    triggered, clearly a vector/illustration, or obviously unusable)."
+            "\nDEFAULT TO KEEP (only for borderline aesthetics — NOT for hard disqualifiers):"
+            "\n  → For composition / lighting / color uncertainty, set suitable=true."
+            "\n  → A false KEEP for AESTHETICS costs seconds of download time."
+            "\n  → BUT: this rule does NOT apply to people, vectors, or AI-generated content."
+            "\n    For those three checks, the bias INVERTS — see HARD DISQUALIFIERS below."
+            "\n"
+            "\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+            "\nHARD DISQUALIFIERS — BIAS INVERTS TO REJECT"
+            "\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+            "\nFor PEOPLE, VECTORS, AI-GENERATED, the rule is the OPPOSITE of default-to-keep:"
+            "\n  → If you have ANY suspicion, set the corresponding flag and suitable=false."
+            "\n  → A false KEEP here = an unusable image in the final library = BAD."
+            "\n  → A false SKIP here = lose one image among thousands = FINE."
+            "\n  → Read the IMAGE TITLE for unambiguous evidence — Adobe titles are descriptive."
+            "\n"
+            "\n1. PEOPLE DETECTION (people_visible = true → suitable = false)"
+            "\n   Visual cues: ANY human form, even if small, blurred, distant, in shadow,"
+            "\n   silhouetted, partially cropped, sitting/lying/swimming, or only feet/hands"
+            "\n   visible.  Beach loungers, infinity pools, sand dunes, plazas, terraces are"
+            "\n   common people-traps — examine them carefully."
+            "\n   Title cues (auto-reject if ANY of these words appear in the title):"
+            "\n     woman, women, man, men, lady, guy, person, people, model, tourist,"
+            "\n     traveler, backpacker, hiker, swimmer, jogger, cyclist, runner,"
+            "\n     couple, family, group, crowd, girl, boy, kid, child, baby, toddler,"
+            "\n     walks, walking, posing, sitting, standing, lying, lounging, relaxing,"
+            "\n     enjoying, swimming, cycling, jogging, running, hiking, barefoot, selfie."
+            "\n   When in doubt about a small figure → people_visible=true."
+            "\n"
+            "\n2. VECTOR / ILLUSTRATION DETECTION (suitable = false, score ≤ 3)"
+            "\n   Visual cues: line art, flat colors, no photographic texture, sketch lines,"
+            "\n   geometric simplification, no shadows from real lighting."
+            "\n   Title cues (auto-reject if ANY of these words appear): vector, illustration,"
+            "\n   sketch, drawing, painting, cartoon, silhouette, clipart, engraving, icon,"
+            "\n   logo, graphic, design template."
+            "\n"
+            "\n3. AI-GENERATED CONTENT (suitable = false, score ≤ 3)"
+            "\n   Title cues: 'generative AI', 'AI-generated', 'midjourney', 'stable diffusion',"
+            "\n   'dall-e', or any phrase indicating synthetic origin."
+            "\n   Visual cues: too-perfect symmetry, melted/warped details on small features,"
+            "\n   nonsensical text or signage, hands with wrong finger counts, impossible"
+            "\n   architectural geometry."
             "\n"
             "\nSTEP 2 LENIENCY FOR THUMBNAILS:"
             "\n  → The 'DEAD image' cap (score ≤ 5) does NOT apply to thumbnails. Flat-looking"
@@ -524,7 +561,7 @@ def _score_one(item: ImageResult, cfg: Config, thumbnail_mode: bool = False) -> 
 def filter_images(
     items: list[ImageResult],
     cfg: Config,
-    max_workers: int = 5,
+    max_workers: int = 2,
     thumbnail_mode: bool = False,
 ) -> tuple[list[ImageResult], ScoreStats]:
     """
@@ -562,12 +599,18 @@ def filter_images(
                 log.warning("Unexpected scoring exception: %s", exc)
                 result = None
 
+            # Compute the URL actually sent to OpenAI (upgraded to 1000px when
+            # it's an Adobe / Fotolia CDN URL).  Logged for traceability so the
+            # exact image-input the model saw can be opened in a browser later.
+            _llm_input_url = upgrade_adobe_image_url(item.url, target_size=1000)
+
             if result is None:
-                log.debug("[----/%04d] score unavailable for %s — including", total, item.url[:60])
+                log.warning("[----/%04d] score unavailable — including (fail-open)\n        → URL sent to LLM: %s",
+                            total, _llm_input_url)
                 passing.append(item)
                 stats.errors += 1
             else:
-                log.info(result.log_line(done_count, total))
+                log.info(result.log_line(done_count, total, _llm_input_url))
                 if result.suitable:
                     # Enrich the ImageResult with AI metadata so downloader can write sidecar
                     enriched = replace(item,

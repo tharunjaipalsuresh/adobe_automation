@@ -103,14 +103,7 @@ def main() -> int:
                 # ── Phase A: collect thumbnail URLs, no clicking ───────────
                 metas = session.collect_page_image_metas()
 
-                # ── Phase B: LLM pre-screen on thumbnail URLs ──────────────
-                # thumbnail_mode=True: ignore expected small stock watermarks
-                thumb_items = [
-                    ImageResult(url=m["thumb_url"], title=m["title"])
-                    for m in metas
-                    if m["thumb_url"]  # skip elements with no URL
-                ]
-                # Build URL → stock_id lookup for this page
+                # Build URL → stock_id lookup for this page (used in step 6 match)
                 _page_url_sid: dict[str, str] = {
                     m["thumb_url"]: m["stock_id"]
                     for m in metas
@@ -118,73 +111,82 @@ def main() -> int:
                 }
                 url_to_stock_id.update(_page_url_sid)
 
-                if thumb_items:
-                    approved_items, pre_stats = filter_images(
-                        thumb_items, cfg, thumbnail_mode=True
-                    )
-                    approved_urls: set[str] = {item.url for item in approved_items}
-                    # Store in pre_screen_map keyed by stock_id (stable)
-                    # with a URL fallback for images without a stock_id.
-                    for item in approved_items:
-                        sid = _page_url_sid.get(item.url, "")
-                        if sid:
-                            pre_screen_map[sid] = item
-                        else:
-                            # Fallback: key by URL (less reliable but better than nothing)
-                            pre_screen_map[item.url] = item
+                # ── Phase B+C: SEQUENTIAL per-image processing ─────────────
+                # For each image:
+                #   1. Drive dedup
+                #   2. LLM call (single image)
+                #   3. If approved → download immediately
+                #   4. Move to next image
+                # Slower than batch (no parallelism) but trivial to follow in logs.
+                page_passed = page_rejected = page_errors = 0
+                page_downloaded = 0
 
-                    # Log each LLM-rejected image so it's visible in the output
-                    rejected = [m for m in metas
-                                if m["thumb_url"] and m["thumb_url"] not in approved_urls]
-                    for m in rejected:
-                        log.info(
-                            "Page %d — [LLM REJECT] %s",
-                            page_num,
-                            (m["title"] or m["thumb_url"][:60]),
-                        )
+                for i, m in enumerate(metas, start=1):
+                    if len(download_records) >= cfg.max_images:
+                        break
 
-                    log.info(
-                        "Page %d — pre-screen: %d approved / %d LLM-rejected / %d errors "
-                        "(threshold=%.0f)",
-                        page_num,
-                        pre_stats.passed,
-                        pre_stats.skipped,
-                        pre_stats.errors,
-                        cfg.score_threshold,
-                    )
-                else:
-                    approved_urls = set()
-
-                # ── Phase B.5: Drive duplicate check for LLM-approved images ──
-                # Use the in-memory drive_stock_ids set from startup instead of
-                # making a live API call per image (avoids rate limiting and
-                # massive slowdowns).  The browser's own init_download_state()
-                # already has these IDs too, but this catches any that were
-                # approved by the LLM before the browser phase checks them.
-                approved_metas = []
-                for m in metas:
-                    if m["thumb_url"] not in approved_urls and m["thumb_url"]:
+                    if not m["thumb_url"]:
                         continue
+
+                    # Step 1 — Drive dedup (defensive; collect_page_image_metas
+                    # already does this, but double-check by stock_id here too)
                     sid = m.get("stock_id", "")
                     if sid and sid in drive_stock_ids:
                         log.info(
-                            "Page %d — [SKIP] stock ID %s already in Drive",
-                            page_num, sid,
+                            "Page %d, image %d/%d — [SKIP-DRIVE] stock %s",
+                            page_num, i, len(metas), sid,
                         )
                         continue
-                    approved_metas.append(m)
 
-                # ── Phase C: download only approved images ─────────────────
-                page_records = session.download_selected_images(
-                    approved_metas=approved_metas,
-                    dest_dir=cfg.download_folder,
-                    max_count=cfg.max_images,
-                    downloaded_so_far=len(download_records),
-                )
-                download_records.extend(page_records)
+                    # Step 2 — LLM call (single image)
+                    log.info(
+                        "Page %d, image %d/%d — scoring: %s",
+                        page_num, i, len(metas),
+                        (m["title"] or m["thumb_url"][:60])[:80],
+                    )
+                    item = ImageResult(url=m["thumb_url"], title=m["title"])
+                    approved, _ = filter_images([item], cfg, thumbnail_mode=True)
+
+                    if not approved:
+                        log.info(
+                            "Page %d, image %d/%d — [LLM REJECT] %s",
+                            page_num, i, len(metas),
+                            (m["title"] or m["thumb_url"][:60])[:80],
+                        )
+                        page_rejected += 1
+                        continue
+
+                    # Save enriched metadata for the post-download match step
+                    pre_item = approved[0]
+                    if sid:
+                        pre_screen_map[sid] = pre_item
+                    else:
+                        pre_screen_map[m["thumb_url"]] = pre_item
+
+                    if pre_item.validation_score == 0:
+                        # Fail-open path inside filter_images — API errored but
+                        # included the item anyway.  Count it as an error here.
+                        page_errors += 1
+                    else:
+                        page_passed += 1
+
+                    # Step 3 — Download this single image now
+                    new_records = session.download_selected_images(
+                        approved_metas=[m],
+                        dest_dir=cfg.download_folder,
+                        max_count=cfg.max_images,
+                        downloaded_so_far=len(download_records),
+                    )
+                    if new_records:
+                        download_records.extend(new_records)
+                        page_downloaded += len(new_records)
+
                 log.info(
-                    "Page %d/%d — downloaded %d images this page (total: %d)",
-                    page_num, cfg.max_pages, len(page_records), len(download_records),
+                    "Page %d/%d — sequential: %d passed / %d LLM-rejected / %d errors / "
+                    "%d downloaded this page (total downloaded: %d)",
+                    page_num, cfg.max_pages,
+                    page_passed, page_rejected, page_errors,
+                    page_downloaded, len(download_records),
                 )
 
                 if len(download_records) >= cfg.max_images:

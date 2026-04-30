@@ -1260,19 +1260,46 @@ class BrowserSession:
                 log.debug("Skipping video/audio card: %s", thumb_url[:80])
                 continue
 
-            # Extract stock ID from thumb URL first, then fall back to card href.
-            # Adobe Stock product page hrefs always contain the numeric stock ID
-            # (e.g. stock.adobe.com/images/title/83902545) so the fallback is
-            # reliable even when the CDN thumbnail URL omits the ID.
+            # Extract stock ID with multiple fallbacks.  Adobe rotates which
+            # card variants expose the ID where: thumbnail URL, anchor href,
+            # data-asset-id on an ancestor card, or data-id / id attributes.
+            # Missing any of these = the dup escapes the pre-filter and
+            # gets unnecessarily scored + clicked before the post-click URL
+            # reveals it as a known image.
             _m = _ADOBE_ID_RE.search(thumb_url)
             if _m:
                 stock_id = _m.group(1)
             if not stock_id:
                 try:
-                    card_href = el.evaluate("el => el.closest('a')?.href || ''")
-                    _mh = _ADOBE_ID_RE.search(card_href or "")
-                    if _mh:
-                        stock_id = _mh.group(1)
+                    # Walk up to the nearest card-like ancestor and try every
+                    # known place Adobe stashes the asset ID.
+                    sid_from_dom = el.evaluate(r"""el => {
+                        const card = el.closest('a[href*="adobe"]')
+                                  || el.closest('a[href*="stock"]')
+                                  || el.closest('[data-asset-id]')
+                                  || el.closest('[data-id]')
+                                  || el.closest('[data-stock-id]')
+                                  || el.closest('[class*="SearchResult"]')
+                                  || el.closest('[class*="search-result"]')
+                                  || el.closest('[class*="result-item"]')
+                                  || el.parentElement;
+                        if (!card) return '';
+                        const candidates = [
+                            card.getAttribute && card.getAttribute('data-asset-id'),
+                            card.getAttribute && card.getAttribute('data-id'),
+                            card.getAttribute && card.getAttribute('data-stock-id'),
+                            card.getAttribute && card.getAttribute('id'),
+                            card.href || ''
+                        ];
+                        for (const v of candidates) {
+                            if (!v) continue;
+                            const m = String(v).match(/(\d{7,12})/);
+                            if (m) return m[1];
+                        }
+                        return '';
+                    }""")
+                    if sid_from_dom and re.fullmatch(r'\d{7,12}', str(sid_from_dom)):
+                        stock_id = str(sid_from_dom)
                 except Exception:
                     pass
 
@@ -1380,6 +1407,29 @@ class BrowserSession:
                     continue
                 _in_progress.add(stock_id)
 
+            # ── RE-LOCATE ELEMENT BY STOCK_ID ──────────────────────────────────
+            # The DOM element reference captured during collect_page_image_metas()
+            # can become stale if Adobe's grid re-renders while we process earlier
+            # images (LLM calls + downloads take 10-60s per image).  Rather than
+            # blindly clicking a potentially recycled element, re-find the correct
+            # card by stock_id in the live DOM.  Fall back to the original `el`
+            # only if re-location fails.
+            if stock_id:
+                try:
+                    _fresh_el = self.page.locator(
+                        f'a[href*="{stock_id}"] img, '
+                        f'[data-asset-id="{stock_id}"] img, '
+                        f'[data-id="{stock_id}"] img, '
+                        f'img[src*="{stock_id}"]'
+                    ).first
+                    if _fresh_el.is_visible(timeout=2_000):
+                        log.debug("%d — re-located element for stock %s in live DOM", i + 1, stock_id)
+                        el = _fresh_el
+                    else:
+                        log.debug("%d — re-locate by stock_id %s not visible, using original ref", i + 1, stock_id)
+                except Exception:
+                    log.debug("%d — re-locate by stock_id %s failed, using original ref", i + 1, stock_id)
+
             try:
                 el.scroll_into_view_if_needed(timeout=5_000)
 
@@ -1481,6 +1531,32 @@ class BrowserSession:
                     except Exception:
                         pass
 
+                if not _panel_opened and stock_id:
+                    # ── DIRECT NAVIGATION FALLBACK ────────────────────────────────
+                    # Grid click failed (element may be stale/recycled, or Adobe's
+                    # event handler didn't fire).  Navigate directly to the asset
+                    # URL — this is 100% reliable because it doesn't depend on DOM
+                    # element references at all.
+                    log.info(
+                        "%d — grid click failed for stock %s, navigating directly to asset page",
+                        i + 1, stock_id,
+                    )
+                    try:
+                        self.page.keyboard.press("Escape")
+                        self.page.wait_for_timeout(300)
+                    except Exception:
+                        pass
+                    try:
+                        _direct_url = f"{self.cfg.base_url.rstrip('/')}/?asset_id={stock_id}"
+                        self.page.goto(_direct_url, timeout=15_000)
+                        self.page.wait_for_selector(_PANEL_READY, timeout=8_000)
+                        self.page.wait_for_timeout(500)
+                        _dismiss_generic_popups(self.page)
+                        _panel_opened = True
+                    except (PWTimeout, Exception) as _nav_exc:
+                        log.info("[SKIP] %d — direct navigation also failed for stock %s (%s)",
+                                 i + 1, stock_id, _nav_exc)
+
                 if not _panel_opened:
                     log.info("[SKIP] %d — download panel did not open after card click (%s)",
                              i + 1, title)
@@ -1525,11 +1601,78 @@ class BrowserSession:
                 # NOTE: _ADOBE_ID_RE matches AdobeStock_ID or /ID patterns but NOT
                 # ?asset_id=ID, so we use a dedicated regex for the URL query param.
                 _ASSET_ID_RE = re.compile(r'[?&]asset_id=(\d{7,12})', re.IGNORECASE)
+                # Wait for URL to actually update — Adobe's SPA push is async
+                # and may not have completed within the 300ms stabilization above.
+                if stock_id:
+                    try:
+                        self.page.wait_for_url(
+                            lambda u: stock_id in u or 'asset_id' in u,
+                            timeout=3_000,
+                        )
+                    except PWTimeout:
+                        pass  # URL may not update for side-panel UIs; continue with check
                 try:
                     _cur_url = self.page.url
                     _url_id_m = _ASSET_ID_RE.search(_cur_url) or _ADOBE_ID_RE.search(_cur_url)
                     if _url_id_m:
                         _url_stock_id = _url_id_m.group(1)
+                        # ── CLICK-TARGET MISMATCH AUTO-CORRECT ────────────────────────
+                        # Adobe re-renders the grid during scrolling.  By the time we
+                        # click, the element reference can point to a different card
+                        # than the one the LLM scored.  Rather than skip the image,
+                        # navigate the browser directly to the correct asset URL and
+                        # let the download flow continue from there.
+                        if stock_id and _url_stock_id != stock_id:
+                            log.info(
+                                "[CORRECTION] %d — Click opened stock %s but LLM scored stock %s — "
+                                "navigating directly to the correct asset.",
+                                i + 1, _url_stock_id, stock_id,
+                            )
+                            # Build the corrected URL by rebuilding the query
+                            # string — safer than regex substitution which can
+                            # drop the leading `&` separator.
+                            from urllib.parse import urlparse, parse_qsl, urlencode, urlunparse
+                            try:
+                                _parsed = urlparse(_cur_url)
+                                _qs = dict(parse_qsl(_parsed.query, keep_blank_values=True))
+                                _qs['asset_id'] = str(stock_id)
+                                _target_url = urlunparse(_parsed._replace(query=urlencode(_qs)))
+                            except Exception:
+                                # Fallback: build a fresh asset URL on Adobe Stock
+                                _target_url = f"{self.cfg.base_url.rstrip('/')}/?asset_id={stock_id}"
+                            try:
+                                self.page.goto(_target_url, timeout=15_000)
+                                self.page.wait_for_selector(_PANEL_READY, timeout=8_000)
+                                self.page.wait_for_timeout(500)
+                                _dismiss_generic_popups(self.page)
+                                # Re-read URL so subsequent checks see the corrected one
+                                _cur_url = self.page.url
+                                _url_id_m2 = _ASSET_ID_RE.search(_cur_url) or _ADOBE_ID_RE.search(_cur_url)
+                                _url_stock_id = _url_id_m2.group(1) if _url_id_m2 else stock_id
+                                # If the navigation still didn't land on the right
+                                # asset, give up on this image (Adobe may have
+                                # delisted it or the URL pattern changed).
+                                if _url_stock_id != stock_id:
+                                    log.warning(
+                                        "[MISMATCH-CORRECTION-FAIL] %d — navigation landed on stock %s, "
+                                        "expected %s. Skipping.",
+                                        i + 1, _url_stock_id, stock_id,
+                                    )
+                                    try:
+                                        self.page.keyboard.press("Escape")
+                                    except Exception:
+                                        pass
+                                    continue
+                            except Exception as _nav_exc:
+                                log.warning(
+                                    "[MISMATCH-CORRECTION-FAIL] %d — could not navigate to stock %s (%s). Skipping.",
+                                    i + 1, stock_id, _nav_exc,
+                                )
+                                try:
+                                    self.page.keyboard.press("Escape")
+                                except Exception:
+                                    pass
+                                continue
                         if _url_stock_id in self._seen_stock_ids:
                             _skip_src = (
                                 "Drive" if _url_stock_id in self._drive_stock_ids
@@ -1914,6 +2057,22 @@ class BrowserSession:
                 _fn_id_m = _ADOBE_ID_RE.search(filename)
                 if _fn_id_m:
                     _fn_stock_id = _fn_id_m.group(1)
+                    # ── POST-DOWNLOAD STOCK_ID MISMATCH CHECK ─────────────────────
+                    # If the downloaded file's stock_id differs from what the LLM
+                    # scored, the DOM recycled our element reference and we got the
+                    # wrong image.  Reject it — the metadata would be wrong and the
+                    # Excel report would lie.
+                    if stock_id and _fn_stock_id != stock_id:
+                        log.warning(
+                            "[MISMATCH] %d — LLM scored stock %s but downloaded file is stock %s "
+                            "(DOM element recycling). Discarding wrong file.",
+                            i + 1, stock_id, _fn_stock_id,
+                        )
+                        try:
+                            _dl_obj.cancel()
+                        except Exception:
+                            pass
+                        continue
                     if _fn_stock_id in self._seen_stock_ids:
                         log.info("[SKIP] %d — stock ID %s already in Drive/disk (caught via filename)",
                                  i + 1, _fn_stock_id)
