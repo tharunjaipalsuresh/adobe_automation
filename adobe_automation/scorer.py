@@ -42,7 +42,7 @@ log = logging.getLogger("adobe_tool.scorer")
 _OPENAI_URL = "https://api.openai.com/v1/responses"
 _MODEL = "gpt-5"
 
-_SCORE_PROMPT = """You are picking COVER-PAGE images for a travel app. We want beautiful, eye-catching photos of real destinations. Any time of day is fine — bright daylight, sunset, blue hour, night, overcast — as long as the image looks great.
+_SCORE_PROMPT = """You are a senior photo editor curating COVER-PAGE images for a premium travel app. The bar is high — only images that would look at home on the front page of a top travel magazine pass.
 
 Return ONLY valid JSON (no markdown, no extra text):
 
@@ -66,25 +66,47 @@ Return ONLY valid JSON (no markdown, no extra text):
   "looks_ai_or_fake": <boolean>,
   "resolution_quality": "<hd|acceptable|low>",
   "editorial_quality": "<editorial|amateur>",
+  "subject_cropped": <boolean>,
+  "composition_quality": "<strong|acceptable|weak>",
   "tags": ["<6-8 lowercase keywords>"]
 }}
 
 WHAT WE WANT (cover-page worthy):
-• Real photographs of recognizable destinations
-• Visually striking — beautiful light of any kind, rich color, strong composition
-• Sharp, high resolution
-• Standard or contextual angles (the way the place is normally photographed)
+• Real photographs of recognizable destinations with a premium, curated feel
+• Clean, professional compositions — proper framing, balanced perspective, symmetry where appropriate
+• The main subject (landmark, monument, landscape) is FULLY VISIBLE and not cut off at the edges
+• Sharp, high resolution with well-balanced colors and strong contrast
+• Standard or contextual angles — the classic way the place is photographed
+• Lighting: STRONGLY PREFER bright natural daylight (clean blue skies, rich colors). Golden hour is
+  acceptable ONLY when the light is genuinely beautiful and not muddy, orange-washed, or overexposed.
+  Blue hour and night are acceptable for iconic skylines. Avoid images where the lighting obscures
+  detail or makes the scene look dull.
 • Any mood works: calm, balanced, OR dramatic — drama is GOOD for covers if it looks natural
+
+COMPOSITION — check carefully:
+• subject_cropped = true if any key architectural feature, spire, tower top, or main element is cut off
+• subject_cropped = true if the framing feels accidental or the subject is awkwardly placed at an edge
+• composition_quality = "strong" → well-framed, subject centered or rule-of-thirds, no awkward crops
+• composition_quality = "acceptable" → minor framing issues but the subject is fully visible
+• composition_quality = "weak" → random angle, off-balance, subject partially cropped → REJECT
+
+LIGHTING BALANCE GUIDANCE:
+• Daytime (bright natural light) is the default preference — score these higher when composition is equal
+• Golden hour: only pass if the light is clean and enhances the scene; muddy orange casts → deduct 1-2 pts
+• Over-bright blown highlights OR flat dull overcast with no color → deduct 1-2 pts
+• Night/blue hour: only for iconic skylines where artificial lights are part of the scene
 
 HARD REJECTS (suitable = false, score ≤ 3):
 • Any visible person, face, or body part — set people_status = "crowded_or_faces"
 • AI-generated or fake-looking — set looks_ai_or_fake = true
 • Illustrations, vectors, drawings, paintings, sketches, clipart, infographics
 • Big watermark/logo/text covering the image (small Adobe Stock corner credit on thumbnails is OK — set has_watermark = false for that)
-• Obscure angle, awkward crop, or unrecognizable place
+• Main subject/landmark is cropped or partially cut out of frame — set subject_cropped = true
+• Obscure angle, awkward random framing, or unrecognizable place
 • Low resolution / heavy compression / soft focus / motion blur
 • Cluttered with cars, signs, scaffolding, trash, beach chairs, etc.
 • Interior shots (except for `food` category)
+• Muddy, low-contrast, or color-cast lighting that makes the scene look unappealing
 
 PEOPLE — strict, scan the whole frame including corners and background:
 • people_status = "none" → no humans at all
@@ -100,9 +122,9 @@ AI / FAKE TELLS:
 • Title mentions "generative AI", "AI-generated", "midjourney", etc.
 
 SCORING (rough guide):
-• 9-10: stunning, instantly recognizable, would headline the app
-• 7-8:  strong cover image — real, sharp, beautiful, recognizable place
-• 5-6:  pretty but generic OR recognizable but flat → not suitable
+• 9-10: stunning, instantly recognizable, premium composition, would headline the app
+• 7-8:  strong cover image — real, sharp, beautiful, recognizable place, clean framing
+• 5-6:  pretty but generic OR recognizable but composition/lighting is mediocre → not suitable
 • 1-4:  hard reject
 
 suitable = true ONLY when ALL hold:
@@ -110,6 +132,8 @@ suitable = true ONLY when ALL hold:
   people_status in ["none", "few_no_faces"]
   has_watermark = false
   looks_ai_or_fake = false
+  subject_cropped = false
+  composition_quality in ["strong", "acceptable"]
   angle_type in ["standard", "contextual"]
   resolution_quality in ["hd", "acceptable"]
   editorial_quality = "editorial"
@@ -143,6 +167,8 @@ class ImageScore:
     resolution_quality: str = ""  # hd|acceptable|low
     editorial_quality: str = ""   # editorial|amateur
     mood: str = ""                # calm|balanced|dramatic|chaotic
+    subject_cropped: bool = False
+    composition_quality: str = "" # strong|acceptable|weak
     tags: list[str] = field(default_factory=list)
 
     def __post_init__(self):
@@ -164,6 +190,10 @@ class ImageScore:
             self.suitable = False
         if self.clutter_level == "cluttered":
             self.suitable = False
+        if self.subject_cropped:
+            self.suitable = False
+        if self.composition_quality == "weak":
+            self.suitable = False
 
     def log_line(self, index: int, total: int, url: str = "") -> str:
         tag = "\033[32mPASS\033[0m" if self.suitable else "\033[31mSKIP\033[0m"
@@ -176,6 +206,10 @@ class ImageScore:
             flags += " \033[33m[WATERMARK]\033[0m"
         if self.looks_ai_or_fake:
             flags += " \033[33m[AI/FAKE]\033[0m"
+        if self.subject_cropped:
+            flags += " \033[33m[CROPPED]\033[0m"
+        if self.composition_quality == "weak":
+            flags += " \033[33m[WEAK-COMP]\033[0m"
         if self.angle_type == "obscure":
             flags += " \033[33m[OBSCURE-ANGLE]\033[0m"
         if self.resolution_quality == "low":
@@ -258,6 +292,10 @@ def _score_one(item: ImageResult, cfg: Config, thumbnail_mode: bool = False) -> 
             "\n• Only flag looks_ai_or_fake = true for genuine AI tells, not for thumbnail softness."
             "\n• For PEOPLE, AI, and ILLUSTRATIONS: stay strict — when in doubt, REJECT."
             "\n• For aesthetic uncertainty (color, light, composition): lean KEEP — full res will look better."
+            "\n• subject_cropped: still evaluate based on the thumbnail — if the main structure/landmark is"
+            "\n  visibly cut off at the frame edge, mark subject_cropped = true even at thumbnail size."
+            "\n• composition_quality: judge framing as visible in the thumbnail; default to 'acceptable'"
+            "\n  if framing looks reasonable but you cannot fully confirm at this resolution."
         )
     if item.title:
         prompt += f"\n\nImage title provided by the site: \"{item.title}\""
@@ -358,12 +396,16 @@ def _score_one(item: ImageResult, cfg: Config, thumbnail_mode: bool = False) -> 
         resolution_quality = str(parsed.get("resolution_quality", ""))
         editorial_quality  = str(parsed.get("editorial_quality", ""))
         mood               = str(parsed.get("mood", ""))
+        subject_cropped    = bool(parsed.get("subject_cropped", False))
+        composition_quality = str(parsed.get("composition_quality", ""))
 
         suitable = (
             score_val >= cfg.score_threshold
             and people_status not in ("crowded_or_faces",)
             and not has_watermark
             and not looks_ai_or_fake
+            and not subject_cropped
+            and composition_quality not in ("weak",)
             and angle_type not in ("obscure",)
             and resolution_quality not in ("low",)
             and editorial_quality not in ("amateur",)
@@ -392,6 +434,8 @@ def _score_one(item: ImageResult, cfg: Config, thumbnail_mode: bool = False) -> 
             resolution_quality=resolution_quality,
             editorial_quality=editorial_quality,
             mood=mood,
+            subject_cropped=subject_cropped,
+            composition_quality=composition_quality,
             tags=list(parsed.get("tags", [])),
         )
     except (KeyError, IndexError, json.JSONDecodeError, TypeError) as exc:

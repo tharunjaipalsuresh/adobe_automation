@@ -1022,6 +1022,7 @@ class BrowserSession:
             timezone_id="Asia/Kolkata",
             storage_state=saved,  # None is ignored by Playwright
             accept_downloads=True,
+            ignore_https_errors=True,
         )
         self._context = self._browser.new_context(**context_opts)
 
