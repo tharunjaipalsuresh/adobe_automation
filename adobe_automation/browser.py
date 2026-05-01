@@ -1528,7 +1528,10 @@ class BrowserSession:
                     '[class*="detail" i] button:has-text("Download"):visible, '
                     '[class*="panel" i] button:has-text("Download"):visible, '
                     '[class*="drawer" i] button:has-text("Download"):visible, '
-                    '[class*="asset" i] button:has-text("Download"):visible'
+                    '[class*="asset" i] button:has-text("Download"):visible, '
+                    # Premium / paid images show "Buy license" instead of Download
+                    'button:has-text("Buy license"):visible, '
+                    'a:has-text("Buy license"):visible'
                 )
                 _PREVIEW_INDICATORS = (
                     '[class*="lightbox"]:visible, '
@@ -1835,6 +1838,43 @@ class BrowserSession:
                         continue
                     except Exception:
                         continue
+
+                # ── Pre-check: skip images that require purchase / premium ──
+                # If the panel shows a "Buy license" button or a premium/checkout
+                # overlay, this image is not available on the current plan — skip
+                # immediately without attempting a download.
+                _BUY_LICENSE_SEL = (
+                    'button:has-text("Buy license"):visible, '
+                    'a:has-text("Buy license"):visible, '
+                    '[data-testid*="buy"]:visible, '
+                    '[class*="BuyButton" i]:visible, '
+                    '[class*="buy-button" i]:visible, '
+                    'button:has-text("Buy"):has-text("license"):visible, '
+                    '#core-checkout:visible, '
+                    '[id*="checkout"]:visible, '
+                    '[class*="checkout" i]:visible, '
+                    '[class*="Upsell" i]:visible, '
+                    'button:has-text("Subscribe to download"):visible, '
+                    'button:has-text("See plans"):visible, '
+                    'button:has-text("Choose a plan"):visible, '
+                    'button:has-text("Upgrade"):visible, '
+                    '[class*="PremiumBadge" i]:visible, '
+                    '[class*="premium-badge" i]:visible'
+                )
+                _needs_purchase_early = False
+                try:
+                    _needs_purchase_early = self.page.locator(_BUY_LICENSE_SEL).count() > 0
+                except Exception:
+                    pass
+                if _needs_purchase_early:
+                    log.info("[SKIP] %d — requires purchase/premium ('Buy license' detected) (%s)",
+                             i + 1, title)
+                    try:
+                        self.page.keyboard.press("Escape")
+                        self.page.wait_for_timeout(300)
+                    except Exception:
+                        pass
+                    continue
 
                 # ── Retry loop: find button → trigger download → save ─────────
                 # Attempt 0 uses dl_btn already located above.
