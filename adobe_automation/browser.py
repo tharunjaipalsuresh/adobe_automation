@@ -1358,7 +1358,37 @@ class BrowserSession:
             if stock_id:
                 _seen_this_page.add(stock_id)
 
-            metas.append({"el": el, "thumb_url": thumb_url, "title": title, "stock_id": stock_id})
+            # Detect editorial badge from card DOM (avoids wasting LLM calls on editorial images)
+            is_editorial = False
+            try:
+                is_editorial = bool(el.evaluate("""el => {
+                    const card = el.closest('a') || el.closest('[class*="result"]') || el.parentElement;
+                    if (!card) return false;
+                    // Check for text "editorial" in the card (badge, label, aria)
+                    const walker = document.createTreeWalker(card, NodeFilter.SHOW_TEXT, null);
+                    let node;
+                    while ((node = walker.nextNode())) {
+                        if (node.textContent.toLowerCase().includes('editorial')) return true;
+                    }
+                    // Check data attributes
+                    const attrs = ['data-editorial', 'data-content-type', 'data-license-type',
+                                   'data-asset-license', 'data-type'];
+                    for (const attr of attrs) {
+                        const v = (card.getAttribute(attr) || '').toLowerCase();
+                        if (v.includes('editorial')) return true;
+                    }
+                    // Check class names of card and children
+                    const all = [card, ...card.querySelectorAll('*')];
+                    for (const node of all) {
+                        if ((node.className || '').toLowerCase().includes('editorial')) return true;
+                    }
+                    return false;
+                }"""))
+            except Exception:
+                pass
+
+            metas.append({"el": el, "thumb_url": thumb_url, "title": title,
+                          "stock_id": stock_id, "is_editorial": is_editorial})
 
         log.info(
             "collect_page_image_metas: %d unique candidates (from %d total on page)",

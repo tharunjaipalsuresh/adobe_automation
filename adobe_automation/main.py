@@ -188,6 +188,23 @@ def main() -> int:
                             )
                             continue
 
+                        if m.get("is_editorial"):
+                            log.info(
+                                "[%s] Page %d, image %d/%d — [SKIP-EDITORIAL] %s",
+                                keyword, page_num, i, len(metas),
+                                (m["title"] or m["thumb_url"][:60])[:80],
+                            )
+                            page_rejected += 1
+                            consecutive_skips += 1
+                            if consecutive_skips >= cfg.max_consecutive_skips:
+                                log.info(
+                                    "[%s] %d consecutive rejects — skipping remaining images for this keyword",
+                                    keyword, consecutive_skips,
+                                )
+                                kw_early_exit = True
+                                break
+                            continue
+
                         log.info(
                             "[%s] Page %d, image %d/%d — scoring: %s",
                             keyword, page_num, i, len(metas),

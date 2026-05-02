@@ -40,7 +40,7 @@ from utils import upgrade_adobe_image_url
 log = logging.getLogger("adobe_tool.scorer")
 
 _OPENAI_URL = "https://api.openai.com/v1/responses"
-_MODEL = "gpt-5"
+_MODEL = "gpt-5-mini"
 
 _SCORE_PROMPT = """You are a senior photo editor curating COVER-PAGE images for a premium travel app. The bar is high — only images that would look at home on the front page of a top travel magazine pass.
 
