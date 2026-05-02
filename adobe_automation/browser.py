@@ -1358,43 +1358,120 @@ class BrowserSession:
             if stock_id:
                 _seen_this_page.add(stock_id)
 
-            # Detect editorial badge from card DOM (avoids wasting LLM calls on editorial images)
-            is_editorial = False
-            try:
-                is_editorial = bool(el.evaluate("""el => {
-                    const card = el.closest('a') || el.closest('[class*="result"]') || el.parentElement;
-                    if (!card) return false;
-                    // Check for text "editorial" in the card (badge, label, aria)
-                    const walker = document.createTreeWalker(card, NodeFilter.SHOW_TEXT, null);
-                    let node;
-                    while ((node = walker.nextNode())) {
-                        if (node.textContent.toLowerCase().includes('editorial')) return true;
-                    }
-                    // Check data attributes
-                    const attrs = ['data-editorial', 'data-content-type', 'data-license-type',
-                                   'data-asset-license', 'data-type'];
-                    for (const attr of attrs) {
-                        const v = (card.getAttribute(attr) || '').toLowerCase();
-                        if (v.includes('editorial')) return true;
-                    }
-                    // Check class names of card and children
-                    const all = [card, ...card.querySelectorAll('*')];
-                    for (const node of all) {
-                        if ((node.className || '').toLowerCase().includes('editorial')) return true;
-                    }
-                    return false;
-                }"""))
-            except Exception:
-                pass
-
-            metas.append({"el": el, "thumb_url": thumb_url, "title": title,
-                          "stock_id": stock_id, "is_editorial": is_editorial})
+            metas.append({"el": el, "thumb_url": thumb_url, "title": title, "stock_id": stock_id})
 
         log.info(
             "collect_page_image_metas: %d unique candidates (from %d total on page)",
             len(metas), len(img_elements),
         )
         return metas
+
+    def check_image_editorial(self, meta: dict) -> bool:
+        """
+        Open the detail panel for one image, check if it is editorial-only,
+        then close the panel.  Returns True if editorial (should be skipped).
+
+        Called before LLM scoring to avoid wasting API calls on editorial images.
+        The panel is re-opened later by download_selected_images if the image passes LLM.
+        """
+        log = logging.getLogger("adobe_tool.browser")
+        el = meta["el"]
+        stock_id = meta.get("stock_id", "")
+        title = meta.get("title", "")
+
+        _PANEL_READY = (
+            'button[data-testid="download-comp-button"]:visible, '
+            'button:has-text("Re-download for free"):visible, '
+            'button:has-text("Re-download"):visible, '
+            '[class*="detail" i] button:has-text("Download"):visible, '
+            '[class*="panel" i] button:has-text("Download"):visible, '
+            '[class*="drawer" i] button:has-text("Download"):visible, '
+            '[class*="asset" i] button:has-text("Download"):visible, '
+            'button:has-text("Buy license"):visible, '
+            'a:has-text("Buy license"):visible'
+        )
+
+        # Re-locate element to avoid stale refs
+        if stock_id:
+            try:
+                _fresh = self.page.locator(
+                    f'a[href*="{stock_id}"] img, '
+                    f'[data-asset-id="{stock_id}"] img, '
+                    f'[data-id="{stock_id}"] img, '
+                    f'img[src*="{stock_id}"]'
+                ).first
+                if _fresh.is_visible(timeout=2_000):
+                    el = _fresh
+            except Exception:
+                pass
+
+        try:
+            el.scroll_into_view_if_needed(timeout=5_000)
+            box = el.bounding_box()
+            if box:
+                _simulate_mouse(self.page,
+                                int(box["x"] + box["width"] / 2),
+                                int(box["y"] + box["height"] / 2))
+
+            _clicked = False
+            try:
+                _clicked = el.evaluate(
+                    """el => {
+  const card = el.closest('a[href*="adobe"]')
+           || el.closest('a[href*="stock"]')
+           || el.closest('[data-testid*="result"]')
+           || el.closest('[class*="SearchResult"]')
+           || el.closest('[class*="search-result"]')
+           || el.closest('[class*="result-item"]');
+  if (card) { card.click(); return true; }
+  return false;
+}"""
+                )
+            except Exception:
+                pass
+            if not _clicked:
+                el.click()
+
+            try:
+                self.page.wait_for_selector(_PANEL_READY, timeout=8_000)
+                self.page.wait_for_timeout(300)
+            except PWTimeout:
+                # Panel didn't open — can't determine editorial status, assume OK
+                try:
+                    self.page.keyboard.press("Escape")
+                except Exception:
+                    pass
+                return False
+
+            # Check panel URL for editorial path
+            try:
+                _panel_url = self.page.url
+                if re.search(r'/editorial', _panel_url, re.IGNORECASE):
+                    log.info("[EDITORIAL] %s — panel URL: %s", title[:60], _panel_url)
+                    self.page.keyboard.press("Escape")
+                    return True
+            except Exception:
+                pass
+
+            # Check for "Editorial use only" text in the panel
+            try:
+                if self.page.locator(':text("Editorial use only")').count() > 0:
+                    log.info("[EDITORIAL] %s", title[:60])
+                    self.page.keyboard.press("Escape")
+                    return True
+            except Exception:
+                pass
+
+            self.page.keyboard.press("Escape")
+            self.page.wait_for_timeout(300)
+            return False
+
+        except Exception:
+            try:
+                self.page.keyboard.press("Escape")
+            except Exception:
+                pass
+            return False
 
     def download_selected_images(
         self,
@@ -1671,10 +1748,17 @@ class BrowserSession:
                         except Exception:
                             pass
                         continue
+                    if re.search(r'/editorial', _panel_url, re.IGNORECASE):
+                        log.info("[SKIP] %d — editorial URL in panel (%s)", i + 1, title)
+                        try:
+                            self.page.keyboard.press("Escape")
+                        except Exception:
+                            pass
+                        continue
                 except Exception:
                     pass
 
-                # Skip editorial-only
+                # Skip editorial-only (text check as final fallback)
                 try:
                     if self.page.locator(':text("Editorial use only")').count() > 0:
                         log.info("[SKIP] %d — editorial (%s)", i + 1, title)

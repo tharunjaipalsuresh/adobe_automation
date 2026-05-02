@@ -188,7 +188,7 @@ def main() -> int:
                             )
                             continue
 
-                        if m.get("is_editorial"):
+                        if session.check_image_editorial(m):
                             log.info(
                                 "[%s] Page %d, image %d/%d — [SKIP-EDITORIAL] %s",
                                 keyword, page_num, i, len(metas),
