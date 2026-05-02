@@ -40,7 +40,7 @@ from utils import upgrade_adobe_image_url
 log = logging.getLogger("adobe_tool.scorer")
 
 _OPENAI_URL = "https://api.openai.com/v1/responses"
-_MODEL = "gpt-5-mini"
+_MODEL = "gpt-5"
 
 _SCORE_PROMPT = """You are a senior photo editor curating COVER-PAGE images for a premium travel app. The bar is high — only images that would look at home on the front page of a top travel magazine pass.
 
@@ -100,7 +100,6 @@ HARD REJECTS (suitable = false, score ≤ 3):
 • Any visible person, face, or body part — set people_status = "crowded_or_faces"
 • AI-generated or fake-looking — set looks_ai_or_fake = true
 • Illustrations, vectors, drawings, paintings, sketches, clipart, infographics
-• Big watermark/logo/text covering the image (small Adobe Stock corner credit on thumbnails is OK — set has_watermark = false for that)
 • Main subject/landmark is cropped or partially cut out of frame — set subject_cropped = true
 • Obscure angle, awkward random framing, or unrecognizable place
 • Low resolution / heavy compression / soft focus / motion blur
@@ -130,7 +129,6 @@ SCORING (rough guide):
 suitable = true ONLY when ALL hold:
   score >= {threshold}
   people_status in ["none", "few_no_faces"]
-  has_watermark = false
   looks_ai_or_fake = false
   subject_cropped = false
   composition_quality in ["strong", "acceptable"]
@@ -172,7 +170,7 @@ class ImageScore:
     tags: list[str] = field(default_factory=list)
 
     def __post_init__(self):
-        if self.people_status == "crowded_or_faces" or self.has_watermark:
+        if self.people_status == "crowded_or_faces":
             self.suitable = False
         if self.looks_ai_or_fake:
             self.suitable = False
@@ -402,7 +400,6 @@ def _score_one(item: ImageResult, cfg: Config, thumbnail_mode: bool = False) -> 
         suitable = (
             score_val >= cfg.score_threshold
             and people_status not in ("crowded_or_faces",)
-            and not has_watermark
             and not looks_ai_or_fake
             and not subject_cropped
             and composition_quality not in ("weak",)

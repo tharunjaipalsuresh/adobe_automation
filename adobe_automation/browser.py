@@ -1977,7 +1977,14 @@ class BrowserSession:
                 )
                 _needs_purchase_early = False
                 try:
-                    _needs_purchase_early = self.page.locator(_BUY_LICENSE_SEL).count() > 0
+                    if self.page.locator(_BUY_LICENSE_SEL).count() > 0:
+                        # Only skip if no real licensed-download button is also visible.
+                        # Adobe Stock shows both "Download" (plan-included) and
+                        # "Buy license" (extended/upgrade) — the latter must not
+                        # block images that are already covered by the subscription.
+                        _dl_sel_combined = ", ".join(_DL_SELECTORS)
+                        _has_dl_btn = self.page.locator(_dl_sel_combined).count() > 0
+                        _needs_purchase_early = not _has_dl_btn
                 except Exception:
                     pass
                 if _needs_purchase_early:
