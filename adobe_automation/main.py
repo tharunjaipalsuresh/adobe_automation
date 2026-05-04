@@ -195,14 +195,6 @@ def main() -> int:
                                 (m["title"] or m["thumb_url"][:60])[:80],
                             )
                             page_rejected += 1
-                            consecutive_skips += 1
-                            if consecutive_skips >= cfg.max_consecutive_skips:
-                                log.info(
-                                    "[%s] %d consecutive rejects — skipping remaining images for this keyword",
-                                    keyword, consecutive_skips,
-                                )
-                                kw_early_exit = True
-                                break
                             continue
 
                         log.info(
@@ -211,7 +203,7 @@ def main() -> int:
                             (m["title"] or m["thumb_url"][:60])[:80],
                         )
                         item = ImageResult(url=m["thumb_url"], title=m["title"])
-                        approved, _ = filter_images([item], cfg, thumbnail_mode=True)
+                        approved, _ = filter_images([item], cfg, thumbnail_mode=True, keyword=keyword)
 
                         if not approved:
                             log.info(

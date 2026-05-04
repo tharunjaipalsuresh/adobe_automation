@@ -268,7 +268,7 @@ def _file_to_data_url(file_path: Path, max_dim: int = 1280) -> str:
 # Single-image scorer
 # ---------------------------------------------------------------------------
 
-def _score_one(item: ImageResult, cfg: Config, thumbnail_mode: bool = False) -> ImageScore | None:
+def _score_one(item: ImageResult, cfg: Config, thumbnail_mode: bool = False, keyword: str = "") -> ImageScore | None:
     """
     Score one image.  Uses a base64 data URL when the image has been
     downloaded to disk; falls back to the thumbnail URL otherwise.
@@ -295,8 +295,10 @@ def _score_one(item: ImageResult, cfg: Config, thumbnail_mode: bool = False) -> 
             "\n• composition_quality: judge framing as visible in the thumbnail; default to 'acceptable'"
             "\n  if framing looks reasonable but you cannot fully confirm at this resolution."
         )
+    if keyword:
+        prompt += f"\n\nSearch keyword used to find this image: \"{keyword}\""
     if item.title:
-        prompt += f"\n\nImage title provided by the site: \"{item.title}\""
+        prompt += f"\nImage title provided by the site: \"{item.title}\""
 
     if item.file_path and item.file_path.exists():
         try:
@@ -449,6 +451,7 @@ def filter_images(
     cfg: Config,
     max_workers: int = 2,
     thumbnail_mode: bool = False,
+    keyword: str = "",
 ) -> tuple[list[ImageResult], ScoreStats]:
     """
     Score all items concurrently and return only those meeting the threshold.
@@ -475,7 +478,7 @@ def filter_images(
     total = len(items)
 
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
-        future_map = {pool.submit(_score_one, item, cfg, thumbnail_mode): item for item in items}
+        future_map = {pool.submit(_score_one, item, cfg, thumbnail_mode, keyword): item for item in items}
 
         for done_count, future in enumerate(as_completed(future_map), 1):
             item = future_map[future]
