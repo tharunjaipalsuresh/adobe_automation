@@ -99,7 +99,7 @@ LIGHTING BALANCE GUIDANCE:
 
 HARD REJECTS (suitable = false, score ≤ 3):
 • Any visible person, face, or body part — set people_status = "crowded_or_faces"
-• AI-generated or fake-looking — set looks_ai_or_fake = true
+• AI-generated images that show any detectable artificial tells — set looks_ai_or_fake = true; only pass AI-generated images that are completely indistinguishable from real photography
 • Illustrations, vectors, drawings, paintings, sketches, clipart, infographics
 • Main subject/landmark is cropped or partially cut out of frame — set subject_cropped = true
 • Obscure angle, awkward random framing, or unrecognizable place
@@ -114,12 +114,13 @@ PEOPLE — strict, scan the whole frame including corners and background:
 • people_status = "crowded_or_faces" → ANY face, body part, or >2 people → REJECT
 • If title contains words like person, woman, man, tourist, couple, family, swimmer, hiker, etc. → reject
 
-AI / FAKE TELLS:
+AI / FAKE TELLS (set looks_ai_or_fake = true if ANY are present):
 • Impossible light/shadow directions, painted-looking sun flares
 • Neon-green foliage that looks pasted in
 • Smooth illustrated skies, HDR halos around edges
-• Warped architecture, repeating textures
-• Title mentions "generative AI", "AI-generated", "midjourney", etc.
+• Warped architecture, repeating textures, unnaturally perfect symmetry
+• Title mentions "generative AI", "AI-generated", "midjourney", "stable diffusion", etc.
+• If the image is AI-generated but shows NONE of the above tells and is fully indistinguishable from real photography, set looks_ai_or_fake = false and evaluate on visual merit alone
 
 SCORING (rough guide):
 • 9-10: stunning, instantly recognizable, premium composition, would headline the app
