@@ -92,9 +92,10 @@ COMPOSITION — check carefully:
 
 LIGHTING BALANCE GUIDANCE:
 • Daytime (bright natural light) is the default preference — score these higher when composition is equal
-• Golden hour: only pass if the light is clean and enhances the scene; muddy orange casts → deduct 1-2 pts
+• Golden hour: only pass if the light is subtle and clean — soft warm tones that enhance the scene; heavy orange casts, muddy shadows, or blown highlights → deduct 2-3 pts
 • Over-bright blown highlights OR flat dull overcast with no color → deduct 1-2 pts
-• Night/blue hour: only for iconic skylines where artificial lights are part of the scene
+• Night/blue-hour shots: REJECT unless the image is an unmistakably iconic skyline where city lights are the primary draw; otherwise treat as a hard reject
+• AVOID images that are too dark, nighttime, or overly bright/blown-out — prioritise aesthetically pleasing daytime visuals with natural, well-balanced light
 
 HARD REJECTS (suitable = false, score ≤ 3):
 • Any visible person, face, or body part — set people_status = "crowded_or_faces"
