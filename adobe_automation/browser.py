@@ -41,6 +41,8 @@ import time
 from pathlib import Path
 from typing import Optional
 
+from PIL import Image as _PILImage
+
 from playwright.sync_api import (
     Browser,
     BrowserContext,
@@ -1123,6 +1125,54 @@ class BrowserSession:
             return
         _login(self.page, self.cfg)
         _save_session(self._context, self.cfg.session_file)
+
+    def logout(self) -> None:
+        """Sign out from Adobe Stock and clear the saved session file."""
+        if not _is_already_logged_in(self.page, self.cfg):
+            log.info("Not logged in — skipping logout")
+            return
+        log.info("Signing out of Adobe Stock...")
+        try:
+            # Open the account/profile menu (avatar in the header)
+            _AVATAR_SEL = (
+                '[data-testid="header-avatar"], '
+                '[aria-label*="Account" i], '
+                '[aria-label*="Profile" i], '
+                '.profile-icon, '
+                '[class*="UserAvatar" i], '
+                '[class*="user-avatar" i], '
+                '[class*="AccountMenu" i]'
+            )
+            avatar = self.page.locator(_AVATAR_SEL).first
+            avatar.click(timeout=5_000)
+            self.page.wait_for_timeout(600)
+
+            # Click the Sign out / Log out menu item
+            _SIGNOUT_SEL = (
+                'a:has-text("Sign out"), '
+                'button:has-text("Sign out"), '
+                'a:has-text("Log out"), '
+                'button:has-text("Log out"), '
+                'a:has-text("Sign Out"), '
+                'button:has-text("Sign Out"), '
+                '[data-testid*="sign-out"], '
+                '[data-testid*="logout"]'
+            )
+            sign_out = self.page.locator(_SIGNOUT_SEL).first
+            sign_out.click(timeout=5_000)
+            self.page.wait_for_load_state("domcontentloaded", timeout=10_000)
+            log.info("Signed out successfully")
+        except Exception as exc:
+            log.warning("Logout attempt failed (%s) — session may still be active", exc)
+
+        # Clear the saved session file so the next run starts fresh
+        try:
+            session_path = self.cfg.session_file
+            if session_path.exists():
+                session_path.unlink()
+                log.info("Session file cleared: %s", session_path)
+        except Exception as exc:
+            log.warning("Could not delete session file: %s", exc)
 
     def dismiss_cookies(self) -> None:
         _dismiss_cookie_banner(self.page, self.cfg)
@@ -2475,6 +2525,45 @@ class BrowserSession:
                         except Exception:
                             pass
                         continue
+                except Exception:
+                    pass
+
+                # ── Minimum file-size guard: reject comp/preview files ────
+                # Licensed stock photos are typically 3-15 MB.
+                # Comp (watermarked free preview) files are usually < 1 MB.
+                try:
+                    _file_size_mb = dest_path.stat().st_size / (1024 * 1024)
+                    if _file_size_mb < 2.0:
+                        log.info(
+                            "[SKIP] %d — file too small (%.1f MB), likely a comp/preview: %s",
+                            i + 1, _file_size_mb, filename,
+                        )
+                        try:
+                            dest_path.unlink()
+                        except Exception:
+                            pass
+                        continue
+                except Exception:
+                    pass
+
+                # ── Minimum pixel-dimension guard ────────────────────────
+                # Licensed photos from Adobe Stock are 4000-6000 px on the
+                # long side.  Anything below 3000 px is a low-res or preview file.
+                try:
+                    with _PILImage.open(dest_path) as _img:
+                        _w, _h = _img.size
+                    _long_side = max(_w, _h)
+                    if _long_side < 3000:
+                        log.info(
+                            "[SKIP] %d — image too small (%dx%d px), low-res file rejected: %s",
+                            i + 1, _w, _h, filename,
+                        )
+                        try:
+                            dest_path.unlink()
+                        except Exception:
+                            pass
+                        continue
+                    log.info("[QUALITY] %s — %dx%d px, %.1f MB", filename, _w, _h, _file_size_mb)
                 except Exception:
                     pass
 

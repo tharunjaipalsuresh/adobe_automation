@@ -285,6 +285,9 @@ def main() -> int:
                     if sid:
                         drive_stock_ids.add(sid)
 
+            # ── All keywords done — sign out before closing the browser ──
+            session.logout()
+
     except RuntimeError as exc:
         log.error("%s", exc)
         return 1
