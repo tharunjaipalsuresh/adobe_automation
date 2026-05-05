@@ -68,6 +68,7 @@ Return ONLY valid JSON (no markdown, no extra text):
   "editorial_quality": "<editorial|amateur>",
   "subject_cropped": <boolean>,
   "composition_quality": "<strong|acceptable|weak>",
+  "destination_mismatch": <boolean>,
   "tags": ["<6-8 lowercase keywords>"]
 }}
 
@@ -114,6 +115,13 @@ PEOPLE — strict, scan the whole frame including corners and background:
 • people_status = "crowded_or_faces" → ANY face, body part, or >2 people → REJECT
 • If title contains words like person, woman, man, tourist, couple, family, swimmer, hiker, etc. → reject
 
+DESTINATION ACCURACY (set destination_mismatch = true if ANY apply):
+• Verify the image actually matches the searched destination — reject if architecture, signage, language, or landscape clearly belongs to a different city or country
+• Cross-check visual cues: building style, script on signs, vegetation, terrain, and known landmarks must be consistent with the target destination
+• If the image shows a famous landmark from a different city, reject it (e.g., Tokyo Tower must not appear in Berlin results)
+• When uncertain, set iconic_subject to "none" and destination_mismatch = true rather than guessing
+• destination_mismatch = false only when visual cues are clearly consistent with the searched destination (provided as the keyword)
+
 AI / FAKE TELLS (set looks_ai_or_fake = true if ANY are present):
 • Impossible light/shadow directions, painted-looking sun flares
 • Neon-green foliage that looks pasted in
@@ -141,6 +149,7 @@ suitable = true ONLY when ALL hold:
   mood != "chaotic"
   sense_of_place != "weak"
   clutter_level != "cluttered"
+  destination_mismatch = false
 
 issues = list specific violations (empty [] if none).
 tags = 6-8 lowercase keywords.
@@ -169,6 +178,7 @@ class ImageScore:
     mood: str = ""                # calm|balanced|dramatic|chaotic
     subject_cropped: bool = False
     composition_quality: str = "" # strong|acceptable|weak
+    destination_mismatch: bool = False
     tags: list[str] = field(default_factory=list)
 
     def __post_init__(self):
@@ -193,6 +203,8 @@ class ImageScore:
         if self.subject_cropped:
             self.suitable = False
         if self.composition_quality == "weak":
+            self.suitable = False
+        if self.destination_mismatch:
             self.suitable = False
 
     def log_line(self, index: int, total: int, url: str = "") -> str:
@@ -224,6 +236,8 @@ class ImageScore:
             flags += " \033[33m[WEAK-PLACE]\033[0m"
         if self.clutter_level == "cluttered":
             flags += " \033[33m[CLUTTER]\033[0m"
+        if self.destination_mismatch:
+            flags += " \033[33m[DEST-MISMATCH]\033[0m"
         issues = f"  — {', '.join(self.issues)}" if self.issues else ""
         dest = f"  [{self.destination}]" if self.destination else ""
         url_part = f"\n        → URL sent to LLM: {url}" if url else ""
@@ -398,8 +412,9 @@ def _score_one(item: ImageResult, cfg: Config, thumbnail_mode: bool = False, key
         resolution_quality = str(parsed.get("resolution_quality", ""))
         editorial_quality  = str(parsed.get("editorial_quality", ""))
         mood               = str(parsed.get("mood", ""))
-        subject_cropped    = bool(parsed.get("subject_cropped", False))
-        composition_quality = str(parsed.get("composition_quality", ""))
+        subject_cropped       = bool(parsed.get("subject_cropped", False))
+        composition_quality   = str(parsed.get("composition_quality", ""))
+        destination_mismatch  = bool(parsed.get("destination_mismatch", False))
 
         suitable = (
             score_val >= cfg.score_threshold
@@ -414,6 +429,7 @@ def _score_one(item: ImageResult, cfg: Config, thumbnail_mode: bool = False, key
             and mood not in ("chaotic",)
             and sense_of_place != "weak"
             and clutter_level != "cluttered"
+            and not destination_mismatch
         )
 
         return ImageScore(
@@ -437,6 +453,7 @@ def _score_one(item: ImageResult, cfg: Config, thumbnail_mode: bool = False, key
             mood=mood,
             subject_cropped=subject_cropped,
             composition_quality=composition_quality,
+            destination_mismatch=destination_mismatch,
             tags=list(parsed.get("tags", [])),
         )
     except (KeyError, IndexError, json.JSONDecodeError, TypeError) as exc:
