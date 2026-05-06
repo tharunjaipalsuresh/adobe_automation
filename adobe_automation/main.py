@@ -197,6 +197,15 @@ def main() -> int:
                             page_rejected += 1
                             continue
 
+                        if session.check_image_ai_generated(m):
+                            log.info(
+                                "[%s] Page %d, image %d/%d — [SKIP-AI-GEN] %s",
+                                keyword, page_num, i, len(metas),
+                                (m["title"] or m["thumb_url"][:60])[:80],
+                            )
+                            page_rejected += 1
+                            continue
+
                         log.info(
                             "[%s] Page %d, image %d/%d — scoring: %s",
                             keyword, page_num, i, len(metas),

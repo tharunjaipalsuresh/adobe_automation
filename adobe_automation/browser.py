@@ -1128,44 +1128,134 @@ class BrowserSession:
 
     def logout(self) -> None:
         """Sign out from Adobe Stock and clear the saved session file."""
-        if not _is_already_logged_in(self.page, self.cfg):
-            log.info("Not logged in — skipping logout")
-            return
         log.info("Signing out of Adobe Stock...")
+
+        # Wait for the header to fully render after session restore
         try:
-            # Open the account/profile menu (avatar in the header)
-            _AVATAR_SEL = (
-                '[data-testid="header-avatar"], '
-                '[aria-label*="Account" i], '
-                '[aria-label*="Profile" i], '
-                '.profile-icon, '
-                '[class*="UserAvatar" i], '
-                '[class*="user-avatar" i], '
-                '[class*="AccountMenu" i]'
-            )
-            avatar = self.page.locator(_AVATAR_SEL).first
-            avatar.click(timeout=5_000)
-            self.page.wait_for_timeout(600)
+            self.page.wait_for_load_state("networkidle", timeout=15_000)
+        except PWTimeout:
+            pass
+        self.page.wait_for_timeout(1_000)
 
-            # Click the Sign out / Log out menu item
-            _SIGNOUT_SEL = (
-                'a:has-text("Sign out"), '
-                'button:has-text("Sign out"), '
-                'a:has-text("Log out"), '
-                'button:has-text("Log out"), '
-                'a:has-text("Sign Out"), '
-                'button:has-text("Sign Out"), '
-                '[data-testid*="sign-out"], '
-                '[data-testid*="logout"]'
-            )
-            sign_out = self.page.locator(_SIGNOUT_SEL).first
-            sign_out.click(timeout=5_000)
-            self.page.wait_for_load_state("domcontentloaded", timeout=10_000)
-            log.info("Signed out successfully")
+        signed_out = False
+        try:
+            # ── Step 1: click the avatar (coloured circle, top-right corner) ──
+            # CSS selectors tried first; JS fallback finds the rightmost
+            # visible button in the header, which is always the user avatar.
+            _AVATAR_SELECTORS = [
+                '[data-testid="header-avatar"]',
+                '[data-testid*="avatar"]',
+                '[data-testid*="user-menu"]',
+                '[aria-label*="my account" i]',
+                '[aria-label*="Account" i]',
+                '[aria-label*="Profile" i]',
+                'header [class*="Avatar"]',
+                'header [class*="avatar"]',
+                'header [class*="UserMenu"]',
+                'header [class*="userMenu"]',
+                'header [class*="ProfileButton"]',
+                'nav [class*="Avatar"]',
+                '.profile-icon',
+            ]
+            avatar = None
+            for _sel in _AVATAR_SELECTORS:
+                try:
+                    _el = self.page.locator(_sel).first
+                    if _el.is_visible(timeout=1_500):
+                        avatar = _el
+                        log.debug("Avatar matched: %s", _sel)
+                        break
+                except Exception:
+                    continue
+
+            # JS fallback: find the rightmost visible button/img in the header
+            if avatar is None:
+                log.debug("CSS selectors missed — trying JS fallback for avatar")
+                try:
+                    _handle = self.page.evaluate_handle(
+                        """() => {
+                            const header = document.querySelector('header')
+                                        || document.querySelector('nav')
+                                        || document.body;
+                            const btns = Array.from(
+                                header.querySelectorAll('button, a[role="button"], [tabindex="0"]')
+                            ).filter(el => {
+                                const r = el.getBoundingClientRect();
+                                return r.width > 10 && r.height > 10
+                                    && r.right > window.innerWidth * 0.75;
+                            });
+                            return btns[btns.length - 1] || null;
+                        }"""
+                    )
+                    if _handle:
+                        avatar = _handle.as_element()
+                except Exception as _je:
+                    log.debug("JS avatar fallback failed: %s", _je)
+
+            if avatar is None:
+                log.warning("Could not locate the avatar button — may already be logged out")
+            else:
+                avatar.scroll_into_view_if_needed()
+                avatar.click(timeout=5_000)
+                log.debug("Avatar clicked — waiting for dropdown")
+                self.page.wait_for_timeout(1_000)
+                _dismiss_generic_popups(self.page)  # clear any popup that appeared over the dropdown
+
+                # ── Step 2: click "Sign Out" in the dropdown ──────────────
+                # Adobe Stock uses "Sign Out" (capital O) in the dropdown.
+                _SIGNOUT_SELECTORS = [
+                    'text="Sign Out"',
+                    'text="Sign out"',
+                    'a:has-text("Sign Out")',
+                    'button:has-text("Sign Out")',
+                    'a:has-text("Sign out")',
+                    'button:has-text("Sign out")',
+                    'a:has-text("Log out")',
+                    'button:has-text("Log out")',
+                    '[data-testid*="sign-out"]',
+                    '[data-testid*="signout"]',
+                    '[data-testid*="logout"]',
+                ]
+                sign_out = None
+                for _ssel in _SIGNOUT_SELECTORS:
+                    try:
+                        _el2 = self.page.locator(_ssel).first
+                        if _el2.is_visible(timeout=2_000):
+                            sign_out = _el2
+                            log.debug("Sign-out link matched: %s", _ssel)
+                            break
+                    except Exception:
+                        continue
+
+                # If popup closed the dropdown, re-click the avatar and retry
+                if sign_out is None:
+                    log.debug("Dropdown lost — re-clicking avatar after popup dismissal")
+                    try:
+                        avatar.click(timeout=5_000)
+                        self.page.wait_for_timeout(800)
+                        for _ssel in _SIGNOUT_SELECTORS:
+                            try:
+                                _el2 = self.page.locator(_ssel).first
+                                if _el2.is_visible(timeout=2_000):
+                                    sign_out = _el2
+                                    break
+                            except Exception:
+                                continue
+                    except Exception:
+                        pass
+
+                if sign_out is None:
+                    log.warning("Sign Out option not found in dropdown")
+                else:
+                    sign_out.click(timeout=5_000)
+                    self.page.wait_for_load_state("domcontentloaded", timeout=15_000)
+                    log.info("Signed out successfully")
+                    signed_out = True
+
         except Exception as exc:
-            log.warning("Logout attempt failed (%s) — session may still be active", exc)
+            log.warning("Logout attempt failed (%s) — clearing session file anyway", exc)
 
-        # Clear the saved session file so the next run starts fresh
+        # Always clear the session file so the next run starts fresh
         try:
             session_path = self.cfg.session_file
             if session_path.exists():
@@ -1173,6 +1263,9 @@ class BrowserSession:
                 log.info("Session file cleared: %s", session_path)
         except Exception as exc:
             log.warning("Could not delete session file: %s", exc)
+
+        if not signed_out:
+            log.info("Session file removed — next run will start fresh (no saved session)")
 
     def dismiss_cookies(self) -> None:
         _dismiss_cookie_banner(self.page, self.cfg)
@@ -1511,6 +1604,182 @@ class BrowserSession:
                     return True
             except Exception:
                 pass
+
+            self.page.keyboard.press("Escape")
+            self.page.wait_for_timeout(300)
+            return False
+
+        except Exception:
+            try:
+                self.page.keyboard.press("Escape")
+            except Exception:
+                pass
+            return False
+
+    def check_image_ai_generated(self, meta: dict) -> bool:
+        """
+        Check whether an image is AI-generated before sending it to the LLM scorer.
+
+        Two-stage check (fastest first):
+          1. Card-level DOM scan — no panel click, instant.
+             Looks for Generative AI badges, href paths, and data attributes
+             that Adobe Stock exposes directly on the search-result card.
+          2. Panel-level scan — opens the detail panel (same as editorial check).
+             Checks the panel URL, visible text, and badge elements.
+
+        Returns True if the image is detected as AI-generated (should be skipped).
+        Called before LLM scoring to avoid wasting API calls.
+        """
+        log = logging.getLogger("adobe_tool.browser")
+        el = meta["el"]
+        stock_id = meta.get("stock_id", "")
+        title = meta.get("title", "")
+
+        # ── Stage 1: fast card-level DOM check (no panel click) ───────────
+        try:
+            _is_ai_card = bool(el.evaluate("""el => {
+                // Check card anchor href for generative-ai path
+                const a = el.closest('a');
+                if (a) {
+                    const href = (a.href || '').toLowerCase();
+                    if (href.includes('/generative-ai/') || href.includes('generative_ai'))
+                        return true;
+                }
+                // Check for AI badge elements anywhere inside the card root
+                const root = el.closest('[class*="SearchResult"]')
+                          || el.closest('[class*="search-result"]')
+                          || el.closest('[class*="result-item"]')
+                          || el.parentElement;
+                if (root) {
+                    const aiSelectors = [
+                        '[class*="generative" i]',
+                        '[class*="AiBadge" i]',
+                        '[class*="ai-badge" i]',
+                        '[class*="GenAI" i]',
+                        '[class*="gen-ai" i]',
+                        '[data-testid*="generative" i]',
+                        '[data-testid*="ai-badge" i]',
+                        '[aria-label*="generative ai" i]',
+                        '[aria-label*="ai generated" i]',
+                    ];
+                    for (const sel of aiSelectors) {
+                        if (root.querySelector(sel)) return true;
+                    }
+                    // Check visible text of badge/label elements inside the card
+                    const textNodes = root.querySelectorAll(
+                        '[class*="badge" i], [class*="label" i], [class*="tag" i], [class*="chip" i]'
+                    );
+                    for (const node of textNodes) {
+                        const t = (node.textContent || '').toLowerCase();
+                        if (t.includes('generated with ai') || t.includes('generative ai')
+                                || t.includes('ai generated') || t.includes('adobe firefly')) return true;
+                    }
+                }
+                return false;
+            }"""))
+            if _is_ai_card:
+                log.info("[AI-GEN] %s — detected via card DOM", title[:60])
+                return True
+        except Exception:
+            pass
+
+        # ── Stage 2: panel-level check (same approach as editorial) ───────
+        _PANEL_READY = (
+            'button[data-testid="download-comp-button"]:visible, '
+            'button:has-text("Re-download for free"):visible, '
+            'button:has-text("Re-download"):visible, '
+            '[class*="detail" i] button:has-text("Download"):visible, '
+            '[class*="panel" i] button:has-text("Download"):visible, '
+            '[class*="drawer" i] button:has-text("Download"):visible, '
+            '[class*="asset" i] button:has-text("Download"):visible, '
+            'button:has-text("Buy license"):visible, '
+            'a:has-text("Buy license"):visible'
+        )
+
+        # Re-locate element to avoid stale refs
+        if stock_id:
+            try:
+                _fresh = self.page.locator(
+                    f'a[href*="{stock_id}"] img, '
+                    f'[data-asset-id="{stock_id}"] img, '
+                    f'[data-id="{stock_id}"] img, '
+                    f'img[src*="{stock_id}"]'
+                ).first
+                if _fresh.is_visible(timeout=2_000):
+                    el = _fresh
+            except Exception:
+                pass
+
+        try:
+            el.scroll_into_view_if_needed(timeout=5_000)
+            box = el.bounding_box()
+            if box:
+                _simulate_mouse(self.page,
+                                int(box["x"] + box["width"] / 2),
+                                int(box["y"] + box["height"] / 2))
+
+            _clicked = False
+            try:
+                _clicked = el.evaluate(
+                    """el => {
+  const card = el.closest('a[href*="adobe"]')
+           || el.closest('a[href*="stock"]')
+           || el.closest('[data-testid*="result"]')
+           || el.closest('[class*="SearchResult"]')
+           || el.closest('[class*="search-result"]')
+           || el.closest('[class*="result-item"]');
+  if (card) { card.click(); return true; }
+  return false;
+}"""
+                )
+            except Exception:
+                pass
+            if not _clicked:
+                el.click()
+
+            try:
+                self.page.wait_for_selector(_PANEL_READY, timeout=8_000)
+                self.page.wait_for_timeout(300)
+            except PWTimeout:
+                try:
+                    self.page.keyboard.press("Escape")
+                except Exception:
+                    pass
+                return False
+
+            # Check panel URL for generative-ai path
+            try:
+                _panel_url = self.page.url
+                if re.search(r'/generative-ai/', _panel_url, re.IGNORECASE):
+                    log.info("[AI-GEN] %s — panel URL: %s", title[:60], _panel_url)
+                    self.page.keyboard.press("Escape")
+                    return True
+            except Exception:
+                pass
+
+            # Check for AI-related text and badges in the panel
+            _AI_TEXT_SELECTORS = [
+                ':text("Generated with AI")',
+                ':text("Generative AI")',
+                ':text("AI Generated")',
+                ':text("AI generated")',
+                ':text("Created with generative AI")',
+                ':text("Adobe Firefly")',
+                ':text("Content credentials")',
+                '[class*="generative" i]:visible',
+                '[class*="AiBadge" i]:visible',
+                '[class*="ai-badge" i]:visible',
+                '[class*="GenAI" i]:visible',
+                '[data-testid*="generative" i]:visible',
+            ]
+            for _ai_sel in _AI_TEXT_SELECTORS:
+                try:
+                    if self.page.locator(_ai_sel).count() > 0:
+                        log.info("[AI-GEN] %s — matched: %s", title[:60], _ai_sel)
+                        self.page.keyboard.press("Escape")
+                        return True
+                except Exception:
+                    continue
 
             self.page.keyboard.press("Escape")
             self.page.wait_for_timeout(300)
