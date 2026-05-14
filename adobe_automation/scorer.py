@@ -323,10 +323,18 @@ def _score_one(item: ImageResult, cfg: Config, thumbnail_mode: bool = False, key
             log.warning("Could not encode %s as base64 (%s) — falling back to URL", item.file_path.name, exc)
             image_ref = item.url
     else:
-        # Upgrade to the largest available CDN preview (1000px → 500 → 240)
-        # so the AI scores a much higher-quality image than the tiny 240px
-        # search-result thumbnail.  Only rewrites ftcdn.net / fotolia.com URLs.
-        image_ref = upgrade_adobe_image_url(item.url, target_size=1000)
+        # Fetch the thumbnail ourselves and send as base64 so OpenAI never has
+        # to reach the Adobe Stock CDN (which blocks non-browser requests from
+        # OpenAI's IPs, causing the scoring request to hang until ReadTimeout).
+        cdn_url = upgrade_adobe_image_url(item.url, target_size=1000)
+        try:
+            with httpx.Client(timeout=30.0) as fetch_client:
+                r = fetch_client.get(cdn_url, headers={"User-Agent": "Mozilla/5.0", "Referer": "https://stock.adobe.com/"})
+                r.raise_for_status()
+            image_ref = "data:image/jpeg;base64," + base64.b64encode(r.content).decode()
+        except Exception as exc:
+            log.warning("Could not fetch thumbnail for base64 encoding (%s) — falling back to URL", exc)
+            image_ref = cdn_url
 
     payload = {
         "model": _MODEL,
@@ -349,7 +357,7 @@ def _score_one(item: ImageResult, cfg: Config, thumbnail_mode: bool = False, key
     resp = None
     for _try in range(1, _MAX_TRIES + 1):
         try:
-            with httpx.Client(timeout=30.0) as client:
+            with httpx.Client(timeout=cfg.request_timeout) as client:
                 resp = client.post(
                     _OPENAI_URL,
                     headers={

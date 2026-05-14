@@ -87,7 +87,7 @@ class Config:
     min_delay: float = 1.5
     max_delay: float = 3.5
     rate_limit_delay: float = 1.0
-    request_timeout: float = 30.0
+    request_timeout: float = 90.0
 
     # -------------------------------------------------------------------------
     # AI image scoring
@@ -217,6 +217,6 @@ def load_config() -> Config:
         min_delay=_float("MIN_DELAY_S", 1.5),
         max_delay=_float("MAX_DELAY_S", 3.5),
         rate_limit_delay=_float("RATE_LIMIT_DELAY_S", 1.0),
-        request_timeout=_float("REQUEST_TIMEOUT_S", 30.0),
+        request_timeout=_float("REQUEST_TIMEOUT_S", 90.0),
         max_retries=_int("MAX_RETRIES", 3),
     )
