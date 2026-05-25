@@ -28,14 +28,17 @@ Multi-Keyword Flow
 from __future__ import annotations
 
 import logging
+import os
 import sys
 from dataclasses import replace
+from datetime import datetime, timezone
 
 from config import load_config
 from browser import BrowserSession
 from extractors import ImageResult
 from scorer import filter_images
 from metadata import save_metadata
+from state_manager import RunState, load_state, save_state
 from upload_file import upload_to_drive, update_drive_file, get_drive_stock_ids
 from report import write_excel_report, read_existing_report
 from utils import setup_logging
@@ -114,6 +117,34 @@ def main() -> int:
         print("SEARCH_QUERY is empty — nothing to search.", file=sys.stderr)
         return 1
 
+    # ── Resume state ────────────────────────────────────────────────────────
+    # Load the persisted state so we can resume from the exact keyword that
+    # caused the last auto-logout instead of restarting from the beginning.
+    run_state = load_state()
+    start_kw_index = 0   # 0-based; keywords before this index are skipped
+
+    if run_state.status == "failed" and run_state.failed_keyword_index is not None:
+        start_kw_index = run_state.failed_keyword_index
+        log.info(
+            "Resuming from keyword index %d/%d: %r  (scheduler retry #%d)",
+            start_kw_index + 1,
+            len(keywords),
+            run_state.failed_keyword or "?",
+            run_state.retry_count,
+        )
+    else:
+        # Fresh run — keep retry_count so the scheduler backoff stays correct
+        run_state.keywords_completed = []
+        run_state.failed_keyword = None
+        run_state.failed_keyword_index = None
+        run_state.consecutive_dl_failures = 0
+        run_state.error_message = None
+
+    run_state.status     = "running"
+    run_state.pid        = os.getpid()
+    run_state.started_at = run_state.started_at or datetime.now(timezone.utc).isoformat()
+    save_state(run_state)
+
     log.info("=" * 64)
     log.info("Adobe Stock Image Tool")
     log.info("  URL      : %s", cfg.base_url)
@@ -147,7 +178,19 @@ def main() -> int:
             # Initialise dedup state once (persists across ALL keywords)
             session.init_download_state(cfg.download_folder, drive_stock_ids)
 
+            consecutive_dl_failures = 0   # resets on any successful download
+
             for kw_idx, keyword in enumerate(keywords, start=1):
+                kw_zero_idx = kw_idx - 1   # 0-based index used for state persistence
+
+                # Skip keywords that were already completed in a prior run
+                if kw_zero_idx < start_kw_index:
+                    log.info(
+                        "KEYWORD %d/%d: %r — skipped (completed in prior run)",
+                        kw_idx, len(keywords), keyword,
+                    )
+                    continue
+
                 log.info("─" * 64)
                 log.info("KEYWORD %d/%d: \"%s\"  (limit: %d images)",
                          kw_idx, len(keywords), keyword, cfg.max_images)
@@ -252,6 +295,27 @@ def main() -> int:
                         if new_records:
                             kw_download_records.extend(new_records)
                             page_downloaded += len(new_records)
+                            consecutive_dl_failures = 0
+                        else:
+                            consecutive_dl_failures += 1
+                            log.warning(
+                                "[%s] Download failed (consecutive failures: %d/5)",
+                                keyword, consecutive_dl_failures,
+                            )
+                            if consecutive_dl_failures >= 5:
+                                log.error(
+                                    "[%s] 5 consecutive download failures — session broken. "
+                                    "Saving state and logging out for scheduler retry.",
+                                    keyword,
+                                )
+                                run_state.status                  = "failed"
+                                run_state.failed_keyword          = keyword
+                                run_state.failed_keyword_index    = kw_zero_idx
+                                run_state.consecutive_dl_failures = consecutive_dl_failures
+                                run_state.error_message           = "5 consecutive download failures"
+                                save_state(run_state)
+                                session.logout()
+                                sys.exit(2)   # scheduler retries after backoff
 
                     log.info(
                         "[%s] Page %d/%d — %d passed / %d rejected / %d errors / "
@@ -279,6 +343,9 @@ def main() -> int:
 
                 # ── Post-download: metadata + upload for this keyword ──────
                 log.info("[%s] Keyword complete — %d images downloaded", keyword, len(kw_download_records))
+                if keyword not in run_state.keywords_completed:
+                    run_state.keywords_completed.append(keyword)
+                    save_state(run_state)
                 total_downloaded += len(kw_download_records)
 
                 kw_upload_rows = _process_keyword_downloads(
@@ -294,7 +361,12 @@ def main() -> int:
                     if sid:
                         drive_stock_ids.add(sid)
 
-            # ── All keywords done — sign out before closing the browser ──
+            # ── All keywords done — persist success state then sign out ──
+            run_state.status               = "success"
+            run_state.failed_keyword       = None
+            run_state.failed_keyword_index = None
+            run_state.error_message        = None
+            save_state(run_state)
             session.logout()
 
     except RuntimeError as exc:
