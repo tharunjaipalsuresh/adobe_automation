@@ -1000,6 +1000,7 @@ class BrowserSession:
         self._browser: Optional[Browser] = None
         self._context: Optional[BrowserContext] = None
         self.page: Optional[Page] = None
+        self._overlay_locator = None   # kept so we can remove the handler on exit
         # Download dedup state — populated by init_download_state()
         self._seen_stock_ids: set[str] = set()
         self._saved_filenames: set[str] = set()
@@ -1079,8 +1080,9 @@ class BrowserSession:
             '[class*="FootageUpsell"]:visible'
         )
         try:
+            self._overlay_locator = self.page.locator(_OVERLAY_BLOCKER_SEL)
             self.page.add_locator_handler(
-                self.page.locator(_OVERLAY_BLOCKER_SEL),
+                self._overlay_locator,
                 lambda _: _dismiss_generic_popups(self.page),
             )
         except Exception:
@@ -1089,6 +1091,13 @@ class BrowserSession:
         return self
 
     def __exit__(self, *_) -> None:
+        # Remove the locator handler before closing so Playwright's internal
+        # async future doesn't fire on a dead page and log a TargetClosedError.
+        try:
+            if self.page and self._overlay_locator:
+                self.page.remove_locator_handler(self._overlay_locator)
+        except Exception:
+            pass
         try:
             if self._context:
                 self._context.close()
@@ -1130,6 +1139,20 @@ class BrowserSession:
         """Sign out from Adobe Stock and clear the saved session file."""
         log.info("Signing out of Adobe Stock...")
 
+        # ── Critical: remove the overlay locator-handler first ────────────
+        # The handler is registered to auto-dismiss any element matching
+        # [role="dialog"] and similar selectors.  Adobe Stock's account
+        # dropdown uses role="dialog", so without removing the handler here
+        # Playwright intercepts every click inside that dropdown to "dismiss"
+        # it, causing Timeout errors instead of a successful Sign Out click.
+        try:
+            if self._overlay_locator:
+                self.page.remove_locator_handler(self._overlay_locator)
+                self._overlay_locator = None
+                log.debug("Overlay locator-handler removed for logout flow")
+        except Exception as _rh_err:
+            log.debug("Could not remove locator handler: %s", _rh_err)
+
         # Wait for the header to fully render after session restore
         try:
             self.page.wait_for_load_state("networkidle", timeout=15_000)
@@ -1137,11 +1160,13 @@ class BrowserSession:
             pass
         self.page.wait_for_timeout(1_000)
 
+        # Dismiss any overlays BEFORE touching the header so they don't
+        # interfere with the avatar click or the dropdown that follows.
+        _dismiss_generic_popups(self.page)
+
         signed_out = False
         try:
-            # ── Step 1: click the avatar (coloured circle, top-right corner) ──
-            # CSS selectors tried first; JS fallback finds the rightmost
-            # visible button in the header, which is always the user avatar.
+            # ── Step 1: locate the avatar (coloured circle, top-right) ──
             _AVATAR_SELECTORS = [
                 '[data-testid="header-avatar"]',
                 '[data-testid*="avatar"]',
@@ -1168,7 +1193,7 @@ class BrowserSession:
                 except Exception:
                     continue
 
-            # JS fallback: find the rightmost visible button/img in the header
+            # JS fallback: rightmost visible interactive element in the header
             if avatar is None:
                 log.debug("CSS selectors missed — trying JS fallback for avatar")
                 try:
@@ -1195,14 +1220,6 @@ class BrowserSession:
             if avatar is None:
                 log.warning("Could not locate the avatar button — may already be logged out")
             else:
-                avatar.scroll_into_view_if_needed()
-                avatar.click(timeout=5_000)
-                log.debug("Avatar clicked — waiting for dropdown")
-                self.page.wait_for_timeout(1_000)
-                _dismiss_generic_popups(self.page)  # clear any popup that appeared over the dropdown
-
-                # ── Step 2: click "Sign Out" in the dropdown ──────────────
-                # Adobe Stock uses "Sign Out" (capital O) in the dropdown.
                 _SIGNOUT_SELECTORS = [
                     'text="Sign Out"',
                     'text="Sign out"',
@@ -1216,36 +1233,44 @@ class BrowserSession:
                     '[data-testid*="signout"]',
                     '[data-testid*="logout"]',
                 ]
+
+                def _find_signout():
+                    for _ssel in _SIGNOUT_SELECTORS:
+                        try:
+                            _el2 = self.page.locator(_ssel).first
+                            if _el2.is_visible(timeout=1_500):
+                                log.debug("Sign-out link matched: %s", _ssel)
+                                return _el2
+                        except Exception:
+                            continue
+                    return None
+
+                # ── Step 2: click avatar, then wait for Sign Out to appear ──
+                # Do NOT call _dismiss_generic_popups here — it will close
+                # the dropdown that just opened.
                 sign_out = None
-                for _ssel in _SIGNOUT_SELECTORS:
+                for _attempt in range(3):
                     try:
-                        _el2 = self.page.locator(_ssel).first
-                        if _el2.is_visible(timeout=2_000):
-                            sign_out = _el2
-                            log.debug("Sign-out link matched: %s", _ssel)
-                            break
-                    except Exception:
-                        continue
-
-                # If popup closed the dropdown, re-click the avatar and retry
-                if sign_out is None:
-                    log.debug("Dropdown lost — re-clicking avatar after popup dismissal")
-                    try:
+                        avatar.scroll_into_view_if_needed()
                         avatar.click(timeout=5_000)
+                        log.debug("Avatar clicked (attempt %d) — waiting for dropdown", _attempt + 1)
+                        # Give the dropdown time to animate in
                         self.page.wait_for_timeout(800)
-                        for _ssel in _SIGNOUT_SELECTORS:
-                            try:
-                                _el2 = self.page.locator(_ssel).first
-                                if _el2.is_visible(timeout=2_000):
-                                    sign_out = _el2
-                                    break
-                            except Exception:
-                                continue
-                    except Exception:
-                        pass
+                        sign_out = _find_signout()
+                        if sign_out is not None:
+                            break
+                        # One more check after a longer wait
+                        self.page.wait_for_timeout(1_200)
+                        sign_out = _find_signout()
+                        if sign_out is not None:
+                            break
+                    except Exception as _e:
+                        log.debug("Avatar click attempt %d failed: %s", _attempt + 1, _e)
+                        self.page.wait_for_timeout(600)
 
+                # ── Step 3: click Sign Out ────────────────────────────────
                 if sign_out is None:
-                    log.warning("Sign Out option not found in dropdown")
+                    log.warning("Sign Out option not found in dropdown after 3 attempts")
                 else:
                     sign_out.click(timeout=5_000)
                     self.page.wait_for_load_state("domcontentloaded", timeout=15_000)
