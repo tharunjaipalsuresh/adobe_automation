@@ -327,6 +327,7 @@ def main() -> int:
                                 # not from a detail or asset page mid-scrape.
                                 try:
                                     session.navigate(cfg.base_url)
+                                    session.dismiss_cookies()
                                     session.dismiss_popups()
                                 except Exception:
                                     pass
@@ -390,6 +391,7 @@ def main() -> int:
             save_state(run_state)
             try:
                 session.navigate(cfg.base_url)
+                session.dismiss_cookies()
                 session.dismiss_popups()
             except Exception:
                 pass

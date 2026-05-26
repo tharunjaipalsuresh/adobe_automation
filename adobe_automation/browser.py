@@ -1106,9 +1106,9 @@ class BrowserSession:
         if exc_type is KeyboardInterrupt:
             log.warning("Ctrl+C — signing out of Adobe Stock before closing browser...")
             try:
-                self._closing = False   # Allow logout() to interact with the page
-                self.logout(keep_session=True)  # keep session so next run doesn't re-login
-                self._closing = True
+                # logout() manages _closing internally (saves/restores it),
+                # so no need to manually toggle it here.
+                self.logout(keep_session=True)
                 log.info("Signed out after Ctrl+C.")
             except BaseException:       # Catch even a second Ctrl+C
                 self._closing = True
@@ -1164,19 +1164,15 @@ class BrowserSession:
         """
         log.info("Signing out of Adobe Stock...")
 
-        # ── Critical: remove the overlay locator-handler first ────────────
-        # The handler is registered to auto-dismiss any element matching
-        # [role="dialog"] and similar selectors.  Adobe Stock's account
-        # dropdown uses role="dialog", so without removing the handler here
-        # Playwright intercepts every click inside that dropdown to "dismiss"
-        # it, causing Timeout errors instead of a successful Sign Out click.
-        try:
-            if self._overlay_locator:
-                self.page.remove_locator_handler(self._overlay_locator)
-                self._overlay_locator = None
-                log.debug("Overlay locator-handler removed for logout flow")
-        except Exception as _rh_err:
-            log.debug("Could not remove locator handler: %s", _rh_err)
+        # Suppress the overlay locator-handler for the entire logout sequence.
+        # Adobe Stock's account dropdown is role="dialog", which matches the
+        # handler selector.  If the handler fires while the dropdown is open it
+        # will dismiss it before we can click Sign Out.
+        # Setting _closing=True makes the registered lambda return None
+        # immediately (a no-op) without calling remove_locator_handler, which
+        # can silently fail mid-session and leave the handler active anyway.
+        _was_closing = self._closing
+        self._closing = True
 
         # Wait for the header to fully render after session restore
         try:
@@ -1322,6 +1318,9 @@ class BrowserSession:
                     log.info("Session file cleared: %s", session_path)
             except Exception as exc:
                 log.warning("Could not delete session file: %s", exc)
+
+        # Restore the flag so the session remains usable if the caller continues.
+        self._closing = _was_closing
 
     def dismiss_cookies(self) -> None:
         _dismiss_cookie_banner(self.page, self.cfg)
