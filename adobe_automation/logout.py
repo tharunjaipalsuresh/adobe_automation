@@ -1,5 +1,8 @@
 """
-logout.py — Sign out of Adobe Stock and clear the saved session file.
+logout.py — Sign out of Adobe Stock.
+
+The session file is kept on disk after sign-out so Adobe's device-recognition
+tokens persist and future runs can re-authenticate without re-entering credentials.
 
 Usage:
     python logout.py
@@ -31,7 +34,7 @@ def main() -> int:
         session.navigate(cfg.base_url)
         session.dismiss_cookies()
         session.dismiss_popups()   # clear any banner blocking the header
-        session.logout()           # click avatar → Sign Out → delete session file
+        session.logout()           # click avatar → Sign Out → save post-logout session
 
     log.info("Done.")
     return 0

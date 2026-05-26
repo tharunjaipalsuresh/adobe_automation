@@ -1000,7 +1000,8 @@ class BrowserSession:
         self._browser: Optional[Browser] = None
         self._context: Optional[BrowserContext] = None
         self.page: Optional[Page] = None
-        self._overlay_locator = None   # kept so we can remove the handler on exit
+        self._overlay_locator = None
+        self._closing = False   # set True in __exit__ so the handler becomes a no-op
         # Download dedup state — populated by init_download_state()
         self._seen_stock_ids: set[str] = set()
         self._saved_filenames: set[str] = set()
@@ -1083,21 +1084,36 @@ class BrowserSession:
             self._overlay_locator = self.page.locator(_OVERLAY_BLOCKER_SEL)
             self.page.add_locator_handler(
                 self._overlay_locator,
-                lambda _: _dismiss_generic_popups(self.page),
+                # Guard with _closing: during browser teardown the flag is True
+                # so the handler returns immediately instead of trying to interact
+                # with a page that is already closing (avoids TargetClosedError
+                # and the "pending task" asyncio warning).
+                lambda _: None if self._closing else _dismiss_generic_popups(self.page),
             )
         except Exception:
             pass  # add_locator_handler requires Playwright ≥ 1.42; skip gracefully
 
         return self
 
-    def __exit__(self, *_) -> None:
-        # Remove the locator handler before closing so Playwright's internal
-        # async future doesn't fire on a dead page and log a TargetClosedError.
-        try:
-            if self.page and self._overlay_locator:
-                self.page.remove_locator_handler(self._overlay_locator)
-        except Exception:
-            pass
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        # Tell the locator handler to be a no-op during teardown so it doesn't
+        # try to interact with a closing page (avoids TargetClosedError and the
+        # "pending task" asyncio warning from remove_locator_handler()).
+        self._closing = True
+
+        # Auto-logout on Ctrl+C: the browser is still fully open when __exit__
+        # is called, so we can sign out cleanly before Playwright tears down.
+        if exc_type is KeyboardInterrupt:
+            log.warning("Ctrl+C — signing out of Adobe Stock before closing browser...")
+            try:
+                self._closing = False   # Allow logout() to interact with the page
+                self.logout(keep_session=True)  # keep session so next run doesn't re-login
+                self._closing = True
+                log.info("Signed out after Ctrl+C.")
+            except BaseException:       # Catch even a second Ctrl+C
+                self._closing = True
+                log.debug("Logout on interrupt failed — closing anyway.")
+
         try:
             if self._context:
                 self._context.close()
@@ -1135,8 +1151,17 @@ class BrowserSession:
         _login(self.page, self.cfg)
         _save_session(self._context, self.cfg.session_file)
 
-    def logout(self) -> None:
-        """Sign out from Adobe Stock and clear the saved session file."""
+    def logout(self, keep_session: bool = True) -> None:
+        """Sign out from Adobe Stock.
+
+        The session file is always kept on disk (default keep_session=True) so
+        that Adobe's device-recognition and any persistent tokens survive the
+        sign-out.  The next run restores the file, detects it is no longer
+        authenticated, and re-logs in without prompting for credentials.
+
+        Pass keep_session=False only when a full wipe is explicitly required
+        (e.g. switching accounts, testing a fresh session).
+        """
         log.info("Signing out of Adobe Stock...")
 
         # ── Critical: remove the overlay locator-handler first ────────────
@@ -1278,19 +1303,25 @@ class BrowserSession:
                     signed_out = True
 
         except Exception as exc:
-            log.warning("Logout attempt failed (%s) — clearing session file anyway", exc)
+            log.warning("Logout attempt failed (%s)", exc)
 
-        # Always clear the session file so the next run starts fresh
-        try:
-            session_path = self.cfg.session_file
-            if session_path.exists():
-                session_path.unlink()
-                log.info("Session file cleared: %s", session_path)
-        except Exception as exc:
-            log.warning("Could not delete session file: %s", exc)
-
-        if not signed_out:
-            log.info("Session file removed — next run will start fresh (no saved session)")
+        if keep_session:
+            # Save the browser state AFTER sign-out.  Adobe preserves device-
+            # recognition cookies and some identity tokens even after logout;
+            # capturing them now means the next run can skip re-entering
+            # credentials (it detects no auth → re-logs in automatically).
+            try:
+                _save_session(self._context, self.cfg.session_file)
+            except Exception as _se:
+                log.debug("Could not save post-logout session: %s", _se)
+        else:
+            try:
+                session_path = self.cfg.session_file
+                if session_path.exists():
+                    session_path.unlink()
+                    log.info("Session file cleared: %s", session_path)
+            except Exception as exc:
+                log.warning("Could not delete session file: %s", exc)
 
     def dismiss_cookies(self) -> None:
         _dismiss_cookie_banner(self.page, self.cfg)

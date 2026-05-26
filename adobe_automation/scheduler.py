@@ -13,9 +13,10 @@ On every wake-up the scheduler:
   4. Decides whether to stop (success / hard error) or sleep & retry.
 
 Exit codes from main.py:
-    0  — full pipeline success; scheduler stops.
-    2  — auto-logout after 5 consecutive download failures; scheduler retries.
-    1  — unexpected crash / config error; scheduler stops for investigation.
+    0   — full pipeline success; scheduler stops.
+    2   — auto-logout after 5 consecutive download failures; scheduler retries.
+    1   — unexpected crash / config error; scheduler stops for investigation.
+    -N  — process killed by signal N (e.g. Ctrl+C = -2); scheduler stops cleanly.
 
 Usage:
     python scheduler.py            # fresh start (ignores old state)
@@ -36,7 +37,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from state_manager import RunState, load_state, save_state, reset_state, STATE_FILE
+from state_manager import load_state, save_state, reset_state
 
 # ─────────────────────────────────────────────────────────────────────────────
 # RETRY SCHEDULE
@@ -55,7 +56,7 @@ _shutdown = False       # set True by SIGTERM / SIGINT
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# LOGGING SETUP
+# LOGGING
 # ─────────────────────────────────────────────────────────────────────────────
 
 def _setup_logging() -> None:
@@ -65,15 +66,10 @@ def _setup_logging() -> None:
     )
     console = logging.StreamHandler(sys.stdout)
     console.setFormatter(fmt)
-
     rotating = logging.handlers.RotatingFileHandler(
-        _LOG_FILE,
-        maxBytes=10 * 1024 * 1024,   # 10 MB per file
-        backupCount=5,
-        encoding="utf-8",
+        _LOG_FILE, maxBytes=10 * 1024 * 1024, backupCount=5, encoding="utf-8",
     )
     rotating.setFormatter(fmt)
-
     root = logging.getLogger()
     root.setLevel(logging.DEBUG)
     root.addHandler(console)
@@ -86,7 +82,7 @@ def _setup_logging() -> None:
 
 def _on_signal(signum: int, _frame) -> None:
     global _shutdown
-    log.warning("Signal %d received — will stop after the current sleep tick.", signum)
+    log.warning("Signal %d received — will stop after current tick.", signum)
     _shutdown = True
 
 
@@ -95,18 +91,12 @@ def _on_signal(signum: int, _frame) -> None:
 # ─────────────────────────────────────────────────────────────────────────────
 
 def _retry_delay(retry_count: int) -> int:
-    """Return the delay in seconds for the given retry attempt (0-based count)."""
     idx = min(retry_count, len(_RETRY_DELAYS_SECONDS) - 1)
     return _RETRY_DELAYS_SECONDS[idx]
 
 
 def _sleep_until(target: datetime) -> None:
-    """
-    Sleep in _SLEEP_TICK-second ticks until *target* (UTC).
-
-    Logs a human-readable countdown every tick so the log stays active and
-    Ctrl-C is always responsive within one tick.
-    """
+    """Sleep in _SLEEP_TICK-second ticks, logging a countdown each tick."""
     global _shutdown
     while not _shutdown:
         now = datetime.now(timezone.utc)
@@ -141,33 +131,39 @@ def _pid_alive(pid: int | None) -> bool:
 # SUBPROCESS LAUNCHER
 # ─────────────────────────────────────────────────────────────────────────────
 
-def _run_main(state: RunState) -> int:
+def _run_main(state) -> int:
     """
-    Launch main.py as a child process, stream its output live, and return
-    its exit code.  The child's PID is written to the state file immediately
-    after launch so the scheduler can detect stale processes on restart.
+    Launch main.py as a child process, wait for it to finish, and return
+    its exit code.
+
+    The PID is written to state immediately after launch (stale-process
+    guard on scheduler restart).  After the process exits we RELOAD the
+    state file — main.py may have updated it — and clear the PID so
+    future stale-PID checks don't false-positive.
     """
     log.info("=" * 64)
     log.info("Launching main.py  (retry_count=%d)", state.retry_count)
     if state.failed_keyword:
-        log.info("Resuming from keyword %d: %r",
-                 (state.failed_keyword_index or 0) + 1,
-                 state.failed_keyword)
+        log.info(
+            "Resuming from keyword %d: %r",
+            (state.failed_keyword_index or 0) + 1,
+            state.failed_keyword,
+        )
     log.info("=" * 64)
 
-    proc = subprocess.Popen(
-        [sys.executable, "main.py"],
-        # stdout/stderr inherited so output streams to the same terminal
-        # AND gets captured by the rotating log via the root logger if
-        # main.py itself uses the same logging setup.
-    )
+    proc = subprocess.Popen([sys.executable, "main.py"])
     state.pid = proc.pid
     save_state(state)
     log.info("main.py started (PID %d)", proc.pid)
 
     proc.wait()
-    state.pid = None
-    save_state(state)
+
+    # Reload what main.py wrote (failure cursor, status, etc.) then just
+    # clear the PID.  Saving the original `state` object here would
+    # overwrite the failure data that main.py just persisted.
+    current = load_state()
+    current.pid = None
+    save_state(current)
 
     log.info("main.py exited  (code=%d)", proc.returncode)
     return proc.returncode
@@ -186,14 +182,11 @@ def main() -> None:
         description="Adobe Stock pipeline scheduler with automatic retry backoff."
     )
     parser.add_argument(
-        "--resume",
-        action="store_true",
-        help="Honour the existing state file; skip the sleep if the next_retry_at "
-             "is already in the past.",
+        "--resume", action="store_true",
+        help="Honour the existing state file; skip the sleep if next_retry_at is past.",
     )
     parser.add_argument(
-        "--fresh",
-        action="store_true",
+        "--fresh", action="store_true",
         help="Ignore saved state and start the pipeline from scratch.",
     )
     args = parser.parse_args()
@@ -208,9 +201,7 @@ def main() -> None:
         state = load_state()
         log.info(
             "State loaded — status=%s  retry_count=%d  failed_keyword=%r",
-            state.status,
-            state.retry_count,
-            state.failed_keyword or "—",
+            state.status, state.retry_count, state.failed_keyword or "—",
         )
 
     # ── Stale-process guard ──────────────────────────────────────────────────
@@ -233,7 +224,7 @@ def main() -> None:
                 )
                 _sleep_until(next_retry)
         except ValueError:
-            pass   # malformed timestamp; proceed immediately
+            pass   # malformed timestamp → proceed immediately
 
     # ════════════════════════════════════════════════════════════════════════
     # RETRY LOOP
@@ -246,7 +237,7 @@ def main() -> None:
         # ── 0: Full success ──────────────────────────────────────────────
         if exit_code == 0:
             log.info("┌──────────────────────────────────────────────┐")
-            log.info("│  Pipeline completed successfully              │")
+            log.info("│  Pipeline completed successfully ✓            │")
             log.info("└──────────────────────────────────────────────┘")
             break
 
@@ -262,23 +253,41 @@ def main() -> None:
 
             log.warning("─" * 64)
             log.warning(
-                "DOWNLOAD FAILURES detected — keyword: %r  (index %s)",
+                "DOWNLOAD FAILURES — keyword: %r  (index %s)",
                 state.failed_keyword or "unknown",
                 state.failed_keyword_index if state.failed_keyword_index is not None else "?",
             )
             log.warning(
-                "Retry #%d scheduled in %.1f hour(s)  →  %s UTC",
-                state.retry_count,
-                delay_h,
+                "Retry #%d in %.1f hour(s)  →  %s UTC",
+                state.retry_count, delay_h,
                 next_time.strftime("%Y-%m-%d %H:%M:%S"),
             )
             log.warning("─" * 64)
 
-            if _shutdown:
-                break
-
-            _sleep_until(next_time)
+            if not _shutdown:
+                _sleep_until(next_time)
             continue
+
+        # ── Negative exit code: process killed by a signal (e.g. Ctrl+C) ─
+        if exit_code < 0:
+            try:
+                sig_name = signal.Signals(-exit_code).name
+            except ValueError:
+                sig_name = str(-exit_code)
+            if _shutdown:
+                # The scheduler received the same Ctrl+C — clean stop.
+                log.info(
+                    "main.py stopped by signal %s (same Ctrl+C) — shutting down.",
+                    sig_name,
+                )
+            else:
+                # Unexpected signal kill (OOM killer, etc.) — log and stop.
+                log.error(
+                    "main.py was killed by signal %s unexpectedly — "
+                    "stopping scheduler for investigation.",
+                    sig_name,
+                )
+            break
 
         # ── 1 / other: Unexpected crash — stop for manual investigation ──
         log.error(

@@ -124,6 +124,8 @@ def main() -> int:
     start_kw_index = 0   # 0-based; keywords before this index are skipped
 
     if run_state.status == "failed" and run_state.failed_keyword_index is not None:
+        # Resuming after a scheduler-triggered auto-logout.
+        # Keep retry_count intact — the scheduler uses it to calculate backoff.
         start_kw_index = run_state.failed_keyword_index
         log.info(
             "Resuming from keyword index %d/%d: %r  (scheduler retry #%d)",
@@ -133,12 +135,18 @@ def main() -> int:
             run_state.retry_count,
         )
     else:
-        # Fresh run — keep retry_count so the scheduler backoff stays correct
-        run_state.keywords_completed = []
-        run_state.failed_keyword = None
-        run_state.failed_keyword_index = None
+        # Fresh run (idle / success / unexpected running state).
+        # Reset everything including retry_count so the backoff schedule
+        # starts from 5h → 3h → 1h on the first failure of this new run.
+        start_kw_index = 0
+        run_state.retry_count             = 0
+        run_state.keywords_completed      = []
+        run_state.failed_keyword          = None
+        run_state.failed_keyword_index    = None
         run_state.consecutive_dl_failures = 0
-        run_state.error_message = None
+        run_state.error_message           = None
+        run_state.next_retry_at           = None
+        run_state.started_at              = None   # will be set to now below
 
     run_state.status     = "running"
     run_state.pid        = os.getpid()
@@ -314,8 +322,16 @@ def main() -> int:
                                 run_state.consecutive_dl_failures = consecutive_dl_failures
                                 run_state.error_message           = "5 consecutive download failures"
                                 save_state(run_state)
-                                session.logout()
-                                sys.exit(2)   # scheduler retries after backoff
+                                # Navigate home first — the avatar is only reliably
+                                # clickable from the Adobe Stock home/search page,
+                                # not from a detail or asset page mid-scrape.
+                                try:
+                                    session.navigate(cfg.base_url)
+                                    session.dismiss_popups()
+                                except Exception:
+                                    pass
+                                session.logout(keep_session=True)   # keep session; retry will restore it
+                                sys.exit(2)        # scheduler retries after backoff
 
                     log.info(
                         "[%s] Page %d/%d — %d passed / %d rejected / %d errors / "
@@ -361,19 +377,31 @@ def main() -> int:
                     if sid:
                         drive_stock_ids.add(sid)
 
-            # ── All keywords done — persist success state then sign out ──
+            # ── All keywords done — sign out but keep the session file ──
+            # keep_session=True: the Adobe cookies stay on disk so the next
+            # run restores them instantly without a full re-login sequence.
             run_state.status               = "success"
+            run_state.retry_count          = 0
             run_state.failed_keyword       = None
             run_state.failed_keyword_index = None
+            run_state.consecutive_dl_failures = 0
             run_state.error_message        = None
+            run_state.next_retry_at        = None
             save_state(run_state)
-            session.logout()
+            try:
+                session.navigate(cfg.base_url)
+                session.dismiss_popups()
+            except Exception:
+                pass
+            session.logout(keep_session=True)
 
     except RuntimeError as exc:
         log.error("%s", exc)
         return 1
     except KeyboardInterrupt:
-        log.info("Interrupted by user — continuing with %d downloaded images", total_downloaded)
+        # BrowserSession.__exit__ has already called logout() before closing
+        # the browser — nothing more to do here except log the interruption.
+        log.info("Interrupted by user — %d images downloaded this session.", total_downloaded)
     except Exception as exc:
         log.exception("Unexpected browser error: %s", exc)
         return 1

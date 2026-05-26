@@ -370,8 +370,8 @@ def _score_one(item: ImageResult, cfg: Config, thumbnail_mode: bool = False, key
             break  # success
         except httpx.HTTPStatusError as exc:
             status = exc.response.status_code
-            # 4xx (auth, bad payload) won't fix itself — give up.
-            # 429 + 5xx are worth retrying with backoff.
+            # 4xx (auth, bad payload) won't fix itself — give up immediately.
+            # 429 (rate-limit) + 5xx (server errors) are worth retrying.
             if status not in (429,) and status < 500:
                 log.warning("Scoring API HTTP %s (no retry) for %s", status, item.url[:70])
                 return None
@@ -379,7 +379,22 @@ def _score_one(item: ImageResult, cfg: Config, thumbnail_mode: bool = False, key
                 log.warning("Scoring API HTTP %s after %d tries for %s",
                             status, _MAX_TRIES, item.url[:70])
                 return None
-            backoff = (5.0 if status == 429 else 1.0) * (2 ** (_try - 1))
+            if status == 429:
+                # Honour the server's own Retry-After header when present.
+                # OpenAI sends either 'retry-after' (seconds) or
+                # 'retry-after-ms' (milliseconds).
+                ra_ms  = exc.response.headers.get("retry-after-ms")
+                ra_sec = exc.response.headers.get("retry-after")
+                if ra_ms:
+                    backoff = float(ra_ms) / 1000.0
+                elif ra_sec:
+                    backoff = float(ra_sec)
+                else:
+                    # No header — exponential backoff starting at 30 s.
+                    # 30 → 60 → 120 … caps at cfg.request_timeout.
+                    backoff = min(30.0 * (2 ** (_try - 1)), cfg.request_timeout)
+            else:
+                backoff = 1.0 * (2 ** (_try - 1))
             log.info("Scoring API HTTP %s — retry %d/%d in %.1fs",
                      status, _try, _MAX_TRIES, backoff)
             time.sleep(backoff)
