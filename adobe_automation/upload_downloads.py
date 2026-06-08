@@ -29,7 +29,7 @@ from upload_file import upload_to_drive, update_drive_file
 from report import write_excel_report, read_existing_report
 from utils import setup_logging
 
-load_dotenv(override=True)
+load_dotenv(os.getenv("ADOBE_ENV_FILE", ".env"), override=True)
 
 _IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".tiff", ".tif"}
 

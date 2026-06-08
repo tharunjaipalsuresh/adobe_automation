@@ -19,6 +19,18 @@ athens/
 
 # ── Session state ────────────────────────────────────────────
 .session_state.json
+.session_*.json
+
+# ── Per-account configs (contain secrets) + their state ──────
+accounts/
+
+# ── Runtime artifacts ────────────────────────────────────────
+run_state.json
+run_state.json.tmp
+scheduler.log
+scheduler.log.*
+.agent_id
+.venv-server/
 
 # ── Python ───────────────────────────────────────────────────
 __pycache__/

@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional
 
-STATE_FILE = Path("run_state.json")
+STATE_FILE = Path(os.getenv("ADOBE_STATE_FILE", "run_state.json"))
 log = logging.getLogger("adobe_tool.state")
 
 
@@ -49,6 +49,9 @@ class RunState:
     failed_keyword: Optional[str] = None
     failed_keyword_index: Optional[int] = None   # 0-based index into keywords list
     keywords_completed: List[str] = field(default_factory=list)
+
+    # ── Progress ───────────────────────────────────────────────────────────
+    images_completed: int = 0       # total images downloaded so far this run
 
     # ── Diagnostics ──────────────────────────────────────────────────────────
     consecutive_dl_failures: int = 0

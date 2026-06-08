@@ -29,7 +29,7 @@ from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaFileUpload
 
-load_dotenv(override=True)
+load_dotenv(os.getenv("ADOBE_ENV_FILE", ".env"), override=True)
 
 log = logging.getLogger("adobe_tool.gdrive")
 

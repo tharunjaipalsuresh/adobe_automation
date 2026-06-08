@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Adobe Stock Dashboard</title>
+<style>
+  :root{--bg:#0f172a;--panel:#1e293b;--panel2:#172033;--line:#334155;--text:#e2e8f0;
+    --muted:#94a3b8;--blue:#3b82f6;--green:#22c55e;--red:#ef4444;--amber:#f59e0b}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,Segoe UI,sans-serif;background:var(--bg);color:var(--text)}
+  header{display:flex;align-items:center;justify-content:space-between;padding:.8rem 1.2rem;
+    background:var(--panel);border-bottom:1px solid var(--line);flex-wrap:wrap;gap:.6rem}
+  header h1{font-size:1.05rem;margin:0}
+  header .right{display:flex;gap:.7rem;align-items:center}
+  a.logout{color:var(--muted);font-size:.85rem;text-decoration:none}a.logout:hover{color:var(--text)}
+  .warn-ip{font-size:.78rem;color:var(--amber);padding:.3rem 1.2rem;background:#2a2410;border-bottom:1px solid var(--line)}
+  /* tab bar */
+  .tabs{display:flex;align-items:center;gap:.4rem;padding:.6rem 1.2rem;background:var(--panel2);
+    border-bottom:1px solid var(--line);flex-wrap:wrap}
+  .tab{display:flex;align-items:center;gap:.45rem;padding:.4rem .8rem;border:1px solid var(--line);
+    border-radius:8px;background:var(--panel);cursor:pointer;font-size:.88rem}
+  .tab.active{border-color:var(--blue);background:#1e3a5f}
+  .tab .dot{width:8px;height:8px;border-radius:50%;background:#475569}
+  .tab.run .dot{background:var(--green);box-shadow:0 0 6px var(--green)}
+  .tab .x{color:var(--muted);font-weight:700;margin-left:.2rem}
+  .tab .x:hover{color:var(--red)}
+  .tab-add{padding:.4rem .7rem;border:1px dashed var(--line);border-radius:8px;background:transparent;
+    color:var(--muted);cursor:pointer}
+  .b-all{margin-left:auto;background:var(--green);color:#06240f;border:0;border-radius:8px;padding:.45rem .9rem;font-weight:700;cursor:pointer}
+  main{display:grid;grid-template-columns:minmax(360px,460px) 1fr;gap:1rem;padding:1rem;align-items:start}
+  @media(max-width:900px){main{grid-template-columns:1fr}}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:1rem 1.2rem}
+  .panel h2{font-size:.95rem;margin:.2rem 0 1rem;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+  fieldset{border:1px solid var(--line);border-radius:10px;margin:0 0 1rem;padding:.6rem .9rem}
+  legend{color:var(--muted);font-size:.8rem;padding:0 .4rem}
+  .row{display:flex;align-items:center;justify-content:space-between;gap:1rem;margin:.45rem 0}
+  .row label{font-size:.88rem;flex:1}
+  .row input[type=text],.row input[type=number]{flex:1;max-width:220px;padding:.45rem .6rem;
+    border:1px solid var(--line);border-radius:7px;background:var(--panel2);color:var(--text)}
+  .row input[type=checkbox]{width:18px;height:18px}
+  .btns{display:flex;gap:.6rem;flex-wrap:wrap;margin-top:.4rem}
+  button{padding:.55rem .9rem;border:0;border-radius:8px;font-weight:600;cursor:pointer;font-size:.9rem}
+  .b-save{background:#475569;color:#fff}.b-test{background:#0ea5e9;color:#fff}
+  .b-run{background:var(--green);color:#06240f}.b-stop{background:var(--red);color:#fff}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  .toast{font-size:.85rem;margin-top:.6rem;min-height:1.1rem}
+  .ok{color:var(--green)}.bad{color:var(--red)}.warn{color:var(--amber)}
+  #banner{border-radius:10px;padding:.7rem .9rem;margin-bottom:1rem;font-size:.9rem;line-height:1.45;display:none}
+  #banner.show{display:block}
+  #banner.run{background:#1e3a5f;border:1px solid var(--blue)}
+  #banner.good{background:#14331f;border:1px solid var(--green)}
+  #banner.stop{background:#3a1c1c;border:1px solid var(--red)}
+  .dot2{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:.4rem;vertical-align:middle}
+  .pill{font-size:.75rem;padding:.15rem .5rem;border-radius:999px;background:var(--panel2);border:1px solid var(--line);color:var(--muted)}
+  #console{background:#0a0f1c;border:1px solid var(--line);border-radius:10px;height:58vh;overflow:auto;
+    padding:.7rem .9rem;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.8rem;line-height:1.5;
+    white-space:pre-wrap;word-break:break-word}
+  #console .l{color:#cbd5e1}#console .warnln{color:var(--amber)}#console .errln{color:#fca5a5}#console .sep{color:#60a5fa}
+</style>
+</head>
+<body>
+<header>
+  <h1>🎛️ Adobe Stock Dashboard <span style="font-size:.8rem;color:var(--muted)">· multi-account</span></h1>
+  <div class="right">
+    <span class="pill" id="phasePill">—</span>
+    <a class="logout" href="#" onclick="logout();return false;">Sign out</a>
+  </div>
+</header>
+<div class="warn-ip">⚠ All accounts run from this one server IP — running several in parallel raises the risk Adobe blocks/CAPTCHAs them.</div>
+
+<div class="tabs" id="tabs"></div>
+
+<main>
+  <section class="panel">
+    <h2 id="settingsTitle">Settings</h2>
+    <form id="settingsForm"></form>
+    <div class="btns" id="settingsBtns">
+      <button class="b-save" onclick="saveEnv()">💾 Save</button>
+      <button class="b-test" onclick="testKey()">🔑 Test API key</button>
+    </div>
+    <div class="toast" id="settingsToast"></div>
+  </section>
+
+  <section class="panel">
+    <h2>Run</h2>
+    <div id="banner"></div>
+    <div class="btns">
+      <button class="b-run" id="runBtn" onclick="startRun()" disabled>▶ Run this account</button>
+      <button class="b-stop" id="stopBtn" onclick="stopRun()" disabled>■ Stop</button>
+    </div>
+    <div class="toast" id="runToast"></div>
+    <h2 style="margin-top:1.1rem">Live logs <span id="logFor" style="font-size:.8rem;color:var(--muted)"></span></h2>
+    <div id="console"></div>
+  </section>
+</main>
+
+<script>
+let FIELDS=[], active=null, ws=null, accounts=[];
+
+// ── Accounts / tabs ──────────────────────────────────────────────────────────
+async function loadAccounts(keepActive=true){
+  const r = await fetch('/api/accounts');
+  if(r.status===401){ location.href='/login'; return; }
+  accounts = (await r.json()).accounts;
+  const bar = document.getElementById('tabs'); bar.innerHTML='';
+  accounts.forEach(a=>{
+    const t=document.createElement('div'); t.className='tab'+(a.running?' run':'')+(a.name===active?' active':'');
+    t.onclick=()=>selectTab(a.name);
+    const dot=document.createElement('span'); dot.className='dot';
+    const lbl=document.createElement('span'); lbl.textContent=a.label;
+    const x=document.createElement('span'); x.className='x'; x.textContent='×';
+    x.title='Remove account'; x.onclick=(e)=>{e.stopPropagation();deleteAccount(a.name,a.label);};
+    t.appendChild(dot); t.appendChild(lbl); t.appendChild(x); bar.appendChild(t);
+  });
+  const add=document.createElement('button'); add.className='tab-add'; add.textContent='+ Add city/account';
+  add.onclick=addAccount; bar.appendChild(add);
+  const runAll=document.createElement('button'); runAll.className='b-all'; runAll.textContent='▶ Run all';
+  runAll.onclick=runAll0; bar.appendChild(runAll);
+
+  if(!accounts.length){ active=null; document.getElementById('settingsForm').innerHTML='<p style="color:var(--muted)">No accounts yet — click “+ Add city/account”.</p>'; return; }
+  if(!keepActive || !accounts.some(a=>a.name===active)){ selectTab(accounts[0].name); }
+}
+
+async function addAccount(){
+  const name=prompt('Name this account (usually the city), e.g. Tokyo'); if(!name) return;
+  await fetch('/api/accounts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({label:name})});
+  active=null; await loadAccounts(false);
+}
+async function deleteAccount(slug,label){
+  if(!confirm(`Remove account “${label}”? Its settings file is deleted (downloads are kept).`)) return;
+  await fetch('/api/accounts/'+encodeURIComponent(slug),{method:'DELETE'});
+  if(active===slug) active=null;
+  await loadAccounts(false);
+}
+
+async function selectTab(slug){
+  active=slug;
+  document.getElementById('logFor').textContent='· '+slug;
+  document.getElementById('settingsTitle').textContent='Settings — '+slug+' (.env)';
+  // load this account's settings
+  const r=await fetch('/api/env?account='+encodeURIComponent(slug));
+  if(r.ok){ const d=await r.json(); FIELDS=d.fields; renderForm(d.values); }
+  connectLogs(slug);
+  loadAccounts();        // refresh active highlight
+  refreshStatus();
+}
+
+// ── Settings form ──────────────────────────────────────────────────────────
+function renderForm(values){
+  const sections={}; FIELDS.forEach(f=>{(sections[f.section] ??= []).push(f);});
+  const form=document.getElementById('settingsForm'); form.innerHTML='';
+  for(const [section,items] of Object.entries(sections)){
+    const fs=document.createElement('fieldset');
+    const lg=document.createElement('legend'); lg.textContent=section; fs.appendChild(lg);
+    items.forEach(f=>{
+      const row=document.createElement('div'); row.className='row';
+      const lab=document.createElement('label'); lab.textContent=f.label;
+      const inp=document.createElement('input'); inp.dataset.key=f.key; inp.dataset.type=f.type;
+      if(f.type==='checkbox'){ inp.type='checkbox'; inp.checked=!!values[f.key]; }
+      else if(f.type==='number'){ inp.type='number'; if(f.step) inp.step=f.step; inp.value=values[f.key]??''; }
+      else { inp.type='text'; inp.value=values[f.key]??''; }
+      row.appendChild(lab); row.appendChild(inp); fs.appendChild(row);
+    });
+    form.appendChild(fs);
+  }
+}
+function collectEnv(){
+  const out={}; document.querySelectorAll('#settingsForm input').forEach(inp=>{
+    out[inp.dataset.key]= inp.dataset.type==='checkbox'? inp.checked : inp.value; });
+  return out;
+}
+async function saveEnv(){
+  if(!active) return;
+  const t=document.getElementById('settingsToast'); t.textContent='Saving…'; t.className='toast';
+  const r=await fetch('/api/env?account='+encodeURIComponent(active),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(collectEnv())});
+  t.textContent=r.ok?'✓ Saved':'Failed to save'; t.className='toast '+(r.ok?'ok':'bad');
+}
+async function testKey(){
+  const t=document.getElementById('settingsToast'); t.textContent='Testing API key…'; t.className='toast';
+  const d=await (await fetch('/api/test-apikey',{method:'POST'})).json();
+  t.textContent=(d.ok?'✓ ':'✗ ')+d.message; t.className='toast '+(d.ok?'ok':(d.status==='invalid'||d.status==='missing'?'bad':'warn'));
+}
+
+// ── Run control ──────────────────────────────────────────────────────────────
+async function startRun(){
+  if(!active) return;
+  const t=document.getElementById('runToast'); t.textContent='Saving & starting…'; t.className='toast';
+  const r=await fetch('/api/run?account='+encodeURIComponent(active),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({values:collectEnv()})});
+  if(r.status===409){ t.textContent='Already running.'; t.className='toast warn'; }
+  else if(!r.ok){ t.textContent='Failed to start.'; t.className='toast bad'; }
+  else { t.textContent='✓ Started.'; t.className='toast ok'; }
+  refreshStatus(); loadAccounts();
+}
+async function stopRun(){ if(active){ await fetch('/api/stop?account='+encodeURIComponent(active),{method:'POST'}); refreshStatus(); loadAccounts(); } }
+async function runAll0(){
+  if(!confirm('Run ALL accounts in parallel now? (high block risk on one IP)')) return;
+  await fetch('/api/run-all',{method:'POST'}); loadAccounts(); refreshStatus();
+}
+async function logout(){ try{await fetch('/logout',{method:'POST'});}catch(e){} location.href='/login'; }
+
+// ── Status banner ────────────────────────────────────────────────────────────
+const PHASE={'idle':'idle','running-main':'running (scraping)','running-upload':'running (uploading)','done':'done','stopped':'stopped','failed':'failed'};
+async function refreshStatus(){
+  if(!active){ return; }
+  let d; try{ const r=await fetch('/api/status?account='+encodeURIComponent(active)); if(r.status===401){location.href='/login';return;} d=await r.json(); }catch(e){ return; }
+  if(d.account!==active) return;
+  document.getElementById('runBtn').disabled=d.running;
+  document.getElementById('stopBtn').disabled=!d.running;
+  document.getElementById('phasePill').textContent=PHASE[d.phase]||d.phase||'—';
+  const b=document.getElementById('banner'); const s=d.state||{};
+  if(d.running){
+    b.className='show run';
+    b.innerHTML=`<span class="dot2" style="background:var(--blue)"></span><b>${PHASE[d.phase]}</b> — ${s.images_completed||0} image(s) so far`+
+      (s.keywords_completed?.length?` · done: ${s.keywords_completed.join(', ')}`:'');
+  } else if(s.status==='failed' || s.failed_keyword){
+    b.className='show stop';
+    const idx=(s.failed_keyword_index!=null)?` (keyword #${s.failed_keyword_index+1})`:'';
+    b.innerHTML=`<span class="dot2" style="background:var(--red)"></span><b>⛔ Stopped at keyword “${s.failed_keyword||'?'}”${idx}</b><br>`+
+      `Reason: ${s.error_message||'image / download error'}<br>Completed: ${s.images_completed||0} image(s)`;
+  } else if(d.phase==='done' && s.status==='success'){
+    b.className='show good';
+    b.innerHTML=`<span class="dot2" style="background:var(--green)"></span><b>✓ Completed</b> — ${s.images_completed||0} image(s) downloaded and uploaded.`;
+  } else if(d.phase==='stopped'){
+    b.className='show stop';
+    b.innerHTML=`<span class="dot2" style="background:var(--red)"></span><b>⛔ Stopped by user</b> — ${s.images_completed||0} image(s) downloaded.`;
+  } else { b.className=''; b.innerHTML=''; }
+}
+
+// ── Live logs (per account) ──────────────────────────────────────────────────
+function connectLogs(slug){
+  if(ws){ try{ws.onclose=null;ws.close();}catch(e){} ws=null; }
+  document.getElementById('console').innerHTML='';
+  const proto=location.protocol==='https:'?'wss':'ws';
+  const sock=new WebSocket(`${proto}://${location.host}/ws/logs?account=${encodeURIComponent(slug)}`);
+  ws=sock;
+  const con=document.getElementById('console');
+  sock.onmessage=(e)=>{
+    if(ws!==sock) return;            // ignore stale socket after a tab switch
+    const near=con.scrollTop+con.clientHeight>=con.scrollHeight-40;
+    const div=document.createElement('div'); div.textContent=e.data;
+    div.className = e.data.includes('════')?'sep':(/\bERROR\b|Traceback|✗|⛔/.test(e.data)?'errln':(/\bWARNING\b/.test(e.data)?'warnln':'l'));
+    con.appendChild(div); if(near) con.scrollTop=con.scrollHeight;
+  };
+  sock.onclose=()=>{ if(ws===sock){ setTimeout(()=>{ if(active===slug) connectLogs(slug); },2000); } };
+}
+
+// ── Boot ─────────────────────────────────────────────────────────────────────
+loadAccounts(false);
+setInterval(()=>{ loadAccounts(); refreshStatus(); }, 2000);
+</script>
+</body>
+</html>
