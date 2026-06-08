@@ -1289,17 +1289,52 @@ class BrowserSession:
                         log.debug("Avatar click attempt %d failed: %s", _attempt + 1, _e)
                         self.page.wait_for_timeout(600)
 
-                # ── Step 3: click Sign Out ────────────────────────────────
+                # ── Step 3: click Sign Out (Adobe routes through IMS) ─────
                 if sign_out is None:
                     log.warning("Sign Out option not found in dropdown after 3 attempts")
                 else:
                     sign_out.click(timeout=5_000)
-                    self.page.wait_for_load_state("domcontentloaded", timeout=15_000)
-                    log.info("Signed out successfully")
-                    signed_out = True
+                    # Sign-out is handled by Adobe's IMS identity service, which
+                    # redirects through accounts.adobe.com and often shows a
+                    # second confirmation ("Sign out" / "Continue"). Wait for the
+                    # navigation to settle, then click any confirmation that shows.
+                    try:
+                        self.page.wait_for_load_state("networkidle", timeout=15_000)
+                    except PWTimeout:
+                        pass
+                    self.page.wait_for_timeout(1_500)
+                    confirm = _find_signout()
+                    if confirm is not None:
+                        log.debug("IMS confirmation step detected — clicking it")
+                        try:
+                            confirm.click(timeout=5_000)
+                            self.page.wait_for_load_state("networkidle", timeout=15_000)
+                        except Exception:
+                            pass
+                    # Verify the avatar is actually gone before trusting it.
+                    if self._verify_signed_out():
+                        log.info("Signed out successfully (verified)")
+                        signed_out = True
+                    else:
+                        log.warning("Clicked Sign Out but still appears logged in")
 
         except Exception as exc:
             log.warning("Logout attempt failed (%s)", exc)
+
+        # If sign-out could not be confirmed, force it by clearing the auth
+        # cookies so the session is GUARANTEED logged out. The next run then
+        # detects no auth and does a full credential login.
+        if not signed_out:
+            log.warning("Sign-out not confirmed — clearing cookies to force logout")
+            try:
+                self._context.clear_cookies()
+                if self._verify_signed_out(checks=3):
+                    log.info("Cleared auth cookies — session is now signed out")
+                    signed_out = True
+                else:
+                    log.warning("Still appears logged in even after clearing cookies")
+            except Exception as _ce:
+                log.warning("Could not clear cookies: %s", _ce)
 
         if keep_session:
             # Save the browser state AFTER sign-out.  Adobe preserves device-
@@ -1321,6 +1356,25 @@ class BrowserSession:
 
         # Restore the flag so the session remains usable if the caller continues.
         self._closing = _was_closing
+
+    def _verify_signed_out(self, checks: int = 6, interval_ms: int = 800) -> bool:
+        """Return True once the logged-in indicator (avatar) is no longer shown.
+
+        Polls a few times so a slow post-sign-out redirect doesn't read as a
+        false 'still logged in'. Used to confirm logout actually completed.
+        """
+        ind_sel = self.cfg.selectors.get("logged_in_indicator", "")
+        if not ind_sel:
+            return True
+        for _ in range(max(1, checks)):
+            try:
+                still_in = self.page.locator(ind_sel).first.is_visible(timeout=1_000)
+            except Exception:
+                still_in = False
+            if not still_in:
+                return True
+            self.page.wait_for_timeout(interval_ms)
+        return False
 
     def dismiss_cookies(self) -> None:
         _dismiss_cookie_banner(self.page, self.cfg)

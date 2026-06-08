@@ -19,7 +19,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-load_dotenv(override=True)
+load_dotenv(os.getenv("ADOBE_ENV_FILE", ".env"), override=True)
 
 
 def _require(key: str) -> str:

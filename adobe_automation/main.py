@@ -37,64 +37,10 @@ from config import load_config
 from browser import BrowserSession
 from extractors import ImageResult
 from scorer import filter_images
-from metadata import save_metadata
 from state_manager import RunState, load_state, save_state
 from upload_file import upload_to_drive, update_drive_file, get_drive_stock_ids
 from report import write_excel_report, read_existing_report
 from utils import setup_logging
-
-
-def _process_keyword_downloads(
-    download_records: list[dict],
-    pre_screen_map: dict[str, ImageResult],
-    cfg,
-    log,
-    keyword: str,
-) -> list[tuple]:
-    """
-    Post-download pipeline for one keyword's batch of images:
-    match LLM metadata → write EXIF → upload to Drive.
-    Returns list of (ImageResult, drive_link) tuples for the report.
-    """
-    if not download_records:
-        return []
-
-    # ── Match downloads to LLM pre-screen metadata ────────────────────────
-    images: list[ImageResult] = []
-    _matched = 0
-    for r in download_records:
-        sid = r.get("stock_id", "")
-        pre = None
-        if sid:
-            pre = pre_screen_map.get(sid)
-        if pre is None:
-            pre = pre_screen_map.get(r["url"])
-        if pre and pre.validation_score > 0:
-            images.append(replace(pre, file_path=r["file_path"]))
-            _matched += 1
-        else:
-            images.append(ImageResult(
-                url=r["url"],
-                file_path=r["file_path"],
-                title=r["title"],
-            ))
-
-    log.info("[%s] Metadata lookup: %d/%d download records matched pre-screen data",
-             keyword, _matched, len(download_records))
-
-    # ── Write EXIF + Upload to Drive ──────────────────────────────────────
-    upload_rows: list[tuple] = []
-    uploaded = 0
-    for item in images:
-        if item.file_path and item.file_path.exists():
-            item.file_path = save_metadata(item.file_path, item)
-            link = upload_to_drive(item.file_path)
-            if link:
-                uploaded += 1
-                upload_rows.append((item, link))
-
-    log.info("[%s] Uploaded %d/%d images to Drive", keyword, uploaded, len(images))
-    return upload_rows
 
 
 def main() -> int:
@@ -210,7 +156,6 @@ def main() -> int:
 
                 # Per-keyword state
                 kw_download_records: list[dict] = []
-                kw_pre_screen_map: dict[str, ImageResult] = {}
                 consecutive_skips = 0
                 kw_early_exit = False
 
@@ -284,10 +229,6 @@ def main() -> int:
 
                         consecutive_skips = 0  # reset on any pass
                         pre_item = approved[0]
-                        if sid:
-                            kw_pre_screen_map[sid] = pre_item
-                        else:
-                            kw_pre_screen_map[m["thumb_url"]] = pre_item
 
                         if pre_item.validation_score == 0:
                             page_errors += 1
@@ -304,6 +245,17 @@ def main() -> int:
                             kw_download_records.extend(new_records)
                             page_downloaded += len(new_records)
                             consecutive_dl_failures = 0
+                            # Store each freshly-downloaded image in Drive right
+                            # away, as-is — no renaming.
+                            for r in new_records:
+                                fp = r.get("file_path")
+                                if not fp or not fp.exists():
+                                    continue
+                                item = replace(pre_item, file_path=fp)
+                                link = upload_to_drive(fp)
+                                if link:
+                                    all_upload_rows.append((item, link))
+                                    log.info("[%s] Stored in Drive: %s", keyword, fp.name)
                         else:
                             consecutive_dl_failures += 1
                             log.warning(
@@ -320,6 +272,7 @@ def main() -> int:
                                 run_state.failed_keyword          = keyword
                                 run_state.failed_keyword_index    = kw_zero_idx
                                 run_state.consecutive_dl_failures = consecutive_dl_failures
+                                run_state.images_completed        = total_downloaded + len(kw_download_records)
                                 run_state.error_message           = "5 consecutive download failures"
                                 save_state(run_state)
                                 # Navigate home first — the avatar is only reliably
@@ -358,21 +311,16 @@ def main() -> int:
                     session.check_captcha()
                     page_num += 1
 
-                # ── Post-download: metadata + upload for this keyword ──────
-                log.info("[%s] Keyword complete — %d images downloaded", keyword, len(kw_download_records))
+                # ── Keyword complete (each image was uploaded inline above) ──
+                log.info("[%s] Keyword complete — %d images downloaded & stored in Drive",
+                         keyword, len(kw_download_records))
+                total_downloaded += len(kw_download_records)
                 if keyword not in run_state.keywords_completed:
                     run_state.keywords_completed.append(keyword)
-                    save_state(run_state)
-                total_downloaded += len(kw_download_records)
+                run_state.images_completed = total_downloaded
+                save_state(run_state)
 
-                kw_upload_rows = _process_keyword_downloads(
-                    kw_download_records, kw_pre_screen_map, cfg, log, keyword,
-                )
-                all_upload_rows.extend(kw_upload_rows)
-
-                # Update drive_stock_ids so the next keyword skips freshly-uploaded images
-                for _, link in kw_upload_rows:
-                    pass  # dedup already handled by session._seen_stock_ids
+                # Mark these stock IDs as in-Drive so later keywords skip them.
                 for r in kw_download_records:
                     sid = r.get("stock_id", "")
                     if sid:
@@ -386,6 +334,7 @@ def main() -> int:
             run_state.failed_keyword       = None
             run_state.failed_keyword_index = None
             run_state.consecutive_dl_failures = 0
+            run_state.images_completed     = total_downloaded
             run_state.error_message        = None
             run_state.next_retry_at        = None
             save_state(run_state)
