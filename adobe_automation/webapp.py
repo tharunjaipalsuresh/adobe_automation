@@ -66,14 +66,14 @@ class RunManager:
         self.env_file = acct.account_env_path(slug)
         self.state_file = acct.account_state_path(slug)
         self.proc: asyncio.subprocess.Process | None = None
-        self.phase = "idle"   # idle | running-main | running-upload | done | stopped | failed
+        self.phase = "idle"   # idle | running-main | running-upload | running-logout | done | stopped | failed
         self.buffer: deque[str] = deque(maxlen=1500)
         self.clients: set[WebSocket] = set()
         self.task: asyncio.Task | None = None
         self.last_exit: int | None = None
 
     def is_running(self) -> bool:
-        return self.phase in ("running-main", "running-upload")
+        return self.phase in ("running-main", "running-upload", "running-logout")
 
     async def broadcast(self, line: str) -> None:
         self.buffer.append(line)
@@ -117,17 +117,43 @@ class RunManager:
             self.last_exit = rc
             if self.phase == "stopped":
                 return
+            # main.py only exits 0 on a clean, complete run. Any other code means
+            # it aborted early — rc=2 is the 5-consecutive-download-failures
+            # auto-logout (scheduler should retry), rc=1 is a crash/config error.
+            # In neither case should we run the final upload+report step.
+            if rc != 0:
+                await self.broadcast(
+                    f"[dashboard] {self.slug} main.py aborted (exit {rc}) — "
+                    f"skipping upload_downloads.py"
+                )
+                self.phase = "failed"
+                return
             self.phase = "running-upload"
             await self._run_script("upload_downloads.py", f"[{self.slug}] upload_downloads.py — final upload + report")
             if self.phase == "stopped":
                 return
-            self.phase = "done" if rc in (0, 2) else "failed"
+            self.phase = "done"
         except asyncio.CancelledError:
             self.phase = "stopped"
             raise
         finally:
             self.proc = None
             await self.broadcast(f"[dashboard] {self.slug} run finished — phase = {self.phase}")
+
+    async def _run_single(self, script: str, label: str) -> None:
+        """Run ONE standalone script (e.g. upload_downloads.py / logout.py)."""
+        try:
+            rc = await self._run_script(script, f"[{self.slug}] {label}")
+            self.last_exit = rc
+            if self.phase == "stopped":
+                return
+            self.phase = "done" if rc == 0 else "failed"
+        except asyncio.CancelledError:
+            self.phase = "stopped"
+            raise
+        finally:
+            self.proc = None
+            await self.broadcast(f"[dashboard] {self.slug} {script} finished — phase = {self.phase}")
 
     def start(self) -> None:
         if self.is_running():
@@ -136,6 +162,15 @@ class RunManager:
         self.last_exit = None
         self.phase = "running-main"
         self.task = asyncio.create_task(self._run_all())
+
+    def start_single(self, script: str, label: str, phase: str) -> None:
+        """Start a one-off standalone script for this account."""
+        if self.is_running():
+            raise HTTPException(status_code=409, detail=f"{self.slug} is already running")
+        self.buffer.clear()
+        self.last_exit = None
+        self.phase = phase
+        self.task = asyncio.create_task(self._run_single(script, label))
 
     async def stop(self) -> None:
         if not self.is_running():
@@ -328,6 +363,28 @@ async def run(account: str, request: Request, _: bool = Depends(require_auth)) -
     if values:
         write_env(values, path)
     mgr.start()
+    return {"ok": True, "phase": mgr.phase}
+
+
+@app.post("/api/upload-downloads")
+async def upload_downloads_route(account: str, _: bool = Depends(require_auth)) -> dict:
+    """Run only upload_downloads.py for this account (upload downloads folder + report)."""
+    _require_account(account)
+    mgr = get_manager(account)
+    if mgr.is_running():
+        raise HTTPException(status_code=409, detail=f"{account} is already running")
+    mgr.start_single("upload_downloads.py", "upload_downloads.py — upload downloads + report", "running-upload")
+    return {"ok": True, "phase": mgr.phase}
+
+
+@app.post("/api/logout-adobe")
+async def logout_adobe_route(account: str, _: bool = Depends(require_auth)) -> dict:
+    """Run only logout.py for this account (sign out of Adobe Stock, keep session file)."""
+    _require_account(account)
+    mgr = get_manager(account)
+    if mgr.is_running():
+        raise HTTPException(status_code=409, detail=f"{account} is already running")
+    mgr.start_single("logout.py", "logout.py — sign out of Adobe Stock", "running-logout")
     return {"ok": True, "phase": mgr.phase}
 
 

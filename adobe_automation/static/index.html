@@ -87,6 +87,8 @@
     <div id="banner"></div>
     <div class="btns">
       <button class="b-run" id="runBtn" onclick="startRun()" disabled>▶ Run this account</button>
+      <button class="b-test" id="uploadBtn" onclick="uploadDownloads()" disabled>⬆ Upload downloads &amp; report</button>
+      <button class="b-save" id="logoutAdobeBtn" onclick="logoutAdobe()" disabled>🚪 Log out of Adobe</button>
       <button class="b-stop" id="stopBtn" onclick="stopRun()" disabled>■ Stop</button>
     </div>
     <div class="toast" id="runToast"></div>
@@ -192,6 +194,26 @@ async function startRun(){
   else { t.textContent='✓ Started.'; t.className='toast ok'; }
   refreshStatus(); loadAccounts();
 }
+async function uploadDownloads(){
+  if(!active) return;
+  if(!confirm('Upload everything in this account’s downloads folder to Drive and (re)build the report?')) return;
+  const t=document.getElementById('runToast'); t.textContent='Uploading downloads…'; t.className='toast';
+  const r=await fetch('/api/upload-downloads?account='+encodeURIComponent(active),{method:'POST'});
+  if(r.status===409){ t.textContent='Already running.'; t.className='toast warn'; }
+  else if(!r.ok){ t.textContent='Failed to start upload.'; t.className='toast bad'; }
+  else { t.textContent='✓ Upload started.'; t.className='toast ok'; }
+  refreshStatus(); loadAccounts();
+}
+async function logoutAdobe(){
+  if(!active) return;
+  if(!confirm('Sign this account out of Adobe Stock? (the saved session file is kept for next time)')) return;
+  const t=document.getElementById('runToast'); t.textContent='Logging out of Adobe…'; t.className='toast';
+  const r=await fetch('/api/logout-adobe?account='+encodeURIComponent(active),{method:'POST'});
+  if(r.status===409){ t.textContent='Already running.'; t.className='toast warn'; }
+  else if(!r.ok){ t.textContent='Failed to start logout.'; t.className='toast bad'; }
+  else { t.textContent='✓ Logout started.'; t.className='toast ok'; }
+  refreshStatus(); loadAccounts();
+}
 async function stopRun(){ if(active){ await fetch('/api/stop?account='+encodeURIComponent(active),{method:'POST'}); refreshStatus(); loadAccounts(); } }
 async function runAll0(){
   if(!confirm('Run ALL accounts in parallel now? (high block risk on one IP)')) return;
@@ -200,12 +222,14 @@ async function runAll0(){
 async function logout(){ try{await fetch('/logout',{method:'POST'});}catch(e){} location.href='/login'; }
 
 // ── Status banner ────────────────────────────────────────────────────────────
-const PHASE={'idle':'idle','running-main':'running (scraping)','running-upload':'running (uploading)','done':'done','stopped':'stopped','failed':'failed'};
+const PHASE={'idle':'idle','running-main':'running (scraping)','running-upload':'running (uploading)','running-logout':'running (logging out)','done':'done','stopped':'stopped','failed':'failed'};
 async function refreshStatus(){
   if(!active){ return; }
   let d; try{ const r=await fetch('/api/status?account='+encodeURIComponent(active)); if(r.status===401){location.href='/login';return;} d=await r.json(); }catch(e){ return; }
   if(d.account!==active) return;
   document.getElementById('runBtn').disabled=d.running;
+  document.getElementById('uploadBtn').disabled=d.running;
+  document.getElementById('logoutAdobeBtn').disabled=d.running;
   document.getElementById('stopBtn').disabled=!d.running;
   document.getElementById('phasePill').textContent=PHASE[d.phase]||d.phase||'—';
   const b=document.getElementById('banner'); const s=d.state||{};
