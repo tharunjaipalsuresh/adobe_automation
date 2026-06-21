@@ -122,7 +122,7 @@ def write_excel_report(
     ws.title = "Uploaded Images"
 
     # ── Header ────────────────────────────────────────────────────────────────
-    headers = ["Preview", "Filename", "Drive Link", "Tags", "Category", "Destination", "Time of Day", "Score"]
+    headers = ["Preview", "Filename", "Drive Link", "Tags", "Category", "Destination", "Time of Day", "Score", "New"]
     header_fill = PatternFill("solid", fgColor="1F4E79")
     header_font = Font(bold=True, color="FFFFFF", size=11)
 
@@ -143,6 +143,7 @@ def write_excel_report(
     ws.column_dimensions["F"].width = 22   # destination
     ws.column_dimensions["G"].width = 14   # time of day
     ws.column_dimensions["H"].width = 8    # score
+    ws.column_dimensions["I"].width = 8    # new flag
 
     row_idx = 2
     _seen_filenames: set[str] = set()
@@ -227,6 +228,12 @@ def write_excel_report(
         # Col H — score
         score_cell = ws.cell(row=row_idx, column=8, value=round(item.validation_score, 1))
         score_cell.alignment = Alignment(horizontal="center", vertical="center")
+
+        # Col I — "New" badge for rows added in this run
+        new_cell = ws.cell(row=row_idx, column=9, value="New")
+        new_cell.fill = PatternFill("solid", fgColor="00B050")
+        new_cell.font = Font(bold=True, color="FFFFFF", size=10)
+        new_cell.alignment = Alignment(horizontal="center", vertical="center")
 
         row_idx += 1
 

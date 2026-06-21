@@ -105,7 +105,11 @@ class RunManager:
         self.proc = proc
         assert proc.stdout is not None
         async for raw in proc.stdout:
-            await self.broadcast(raw.decode("utf-8", errors="replace").rstrip("\n"))
+            line = raw.decode("utf-8", errors="replace").rstrip("\n")
+            # Collapse carriage-return overwrites (scorer progress bar style)
+            if "\r" in line:
+                line = line.split("\r")[-1]
+            await self.broadcast(line)
         rc = await proc.wait()
         await self.broadcast(f"════════ {label} finished (exit {rc}) ════════")
         return rc
@@ -127,8 +131,10 @@ class RunManager:
                     f"skipping upload_downloads.py"
                 )
                 self.phase = "failed"
+                await push_status()
                 return
             self.phase = "running-upload"
+            await push_status()
             await self._run_script("upload_downloads.py", f"[{self.slug}] upload_downloads.py — final upload + report")
             if self.phase == "stopped":
                 return
@@ -139,6 +145,7 @@ class RunManager:
         finally:
             self.proc = None
             await self.broadcast(f"[dashboard] {self.slug} run finished — phase = {self.phase}")
+            await push_status()
 
     async def _run_single(self, script: str, label: str) -> None:
         """Run ONE standalone script (e.g. upload_downloads.py / logout.py)."""
@@ -154,6 +161,7 @@ class RunManager:
         finally:
             self.proc = None
             await self.broadcast(f"[dashboard] {self.slug} {script} finished — phase = {self.phase}")
+            await push_status()
 
     def start(self) -> None:
         if self.is_running():
@@ -162,6 +170,7 @@ class RunManager:
         self.last_exit = None
         self.phase = "running-main"
         self.task = asyncio.create_task(self._run_all())
+        asyncio.create_task(push_status())
 
     def start_single(self, script: str, label: str, phase: str) -> None:
         """Start a one-off standalone script for this account."""
@@ -186,9 +195,29 @@ class RunManager:
                 except Exception:
                     pass
         await self.broadcast(f"[dashboard] ⛔ {self.slug} stopped by user")
+        await push_status()
 
 
 _managers: dict[str, RunManager] = {}
+
+# ── Global status push ────────────────────────────────────────────────────────
+_status_clients: set[WebSocket] = set()
+
+
+async def push_status() -> None:
+    """Push the full account list to every connected status WebSocket client."""
+    if not _status_clients:
+        return
+    import json
+    payload = json.dumps({"accounts": _account_summary()})
+    dead = []
+    for ws in list(_status_clients):
+        try:
+            await ws.send_text(payload)
+        except Exception:
+            dead.append(ws)
+    for ws in dead:
+        _status_clients.discard(ws)
 
 
 def get_manager(slug: str) -> RunManager:
@@ -245,6 +274,14 @@ async def login(request: Request) -> JSONResponse:
     resp = JSONResponse({"ok": True})
     resp.set_cookie("session", token, httponly=True, samesite="lax")
     return resp
+
+
+@app.get("/api/ws-token")
+async def ws_token(session: str | None = Cookie(default=None)) -> JSONResponse:
+    """Return the session token so the frontend can auth WebSocket connections (needed through HTTPS proxies like localtunnel that strip cookies on upgrade)."""
+    if not _is_authed(session):
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    return JSONResponse({"token": session})
 
 
 @app.post("/logout")
@@ -419,9 +456,34 @@ async def status(account: str, _: bool = Depends(require_auth)) -> dict:
 
 
 # ── Live logs (per account) ─────────────────────────────────────────────────
+@app.websocket("/ws/status")
+async def ws_status(ws: WebSocket) -> None:
+    token = ws.cookies.get("session") or ws.query_params.get("token")
+    if not _is_authed(token):
+        await ws.close(code=1008)
+        return
+    await ws.accept()
+    import json
+    await ws.send_text(json.dumps({"accounts": _account_summary()}))
+    _status_clients.add(ws)
+    try:
+        while True:
+            msg = await ws.receive_text()
+            if msg == "ping":
+                await ws.send_text("pong")
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        pass
+    finally:
+        _status_clients.discard(ws)
+
+
 @app.websocket("/ws/logs")
 async def ws_logs(ws: WebSocket) -> None:
-    if not _is_authed(ws.cookies.get("session")):
+    # Accept token from cookie (normal) or query param (localtunnel / proxies that strip cookies).
+    token = ws.cookies.get("session") or ws.query_params.get("token")
+    if not _is_authed(token):
         await ws.close(code=1008)
         return
     account = ws.query_params.get("account", "")
@@ -435,7 +497,9 @@ async def ws_logs(ws: WebSocket) -> None:
     mgr.clients.add(ws)
     try:
         while True:
-            await ws.receive_text()
+            msg = await ws.receive_text()
+            if msg == "ping":
+                await ws.send_text("pong")
     except WebSocketDisconnect:
         pass
     except Exception:

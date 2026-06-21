@@ -33,8 +33,10 @@ load_dotenv(os.getenv("ADOBE_ENV_FILE", ".env"), override=True)
 
 _IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".tiff", ".tif"}
 
-# AS{id}__ prefix written by metadata.py
+# AS{id}__ prefix written by metadata.py after rename
 _STOCK_ID_RE = re.compile(r"^AS(\d{7,12})__", re.IGNORECASE)
+# Raw Adobe download name before metadata rename: AdobeStock_123456789.jpeg
+_ADOBE_RAW_RE = re.compile(r"^AdobeStock[_-](\d{7,12})", re.IGNORECASE)
 # score={n} in XPComment
 _SCORE_RE = re.compile(r"score=([\d.]+)")
 
@@ -53,34 +55,46 @@ def _deslugify(s: str) -> str:
 
 def _parse_filename(path: Path) -> dict:
     """
-    Extract stock_id, title, destination, category, time_of_day from a
-    structured filename like:
-        AS323302793__Thai_traditional_boat__Phuket__beach__golden_hour.jpeg
+    Extract stock_id, title, destination, category, time_of_day from a filename.
+
+    Handles two formats:
+      • AS323302793__Thai_traditional_boat__Phuket__beach__golden_hour.jpeg
+            → full metadata available from filename
+      • AdobeStock_323302793.jpeg  (raw download, metadata step not yet run)
+            → only stock_id extracted; title set to short preview "AdobeStock 323302793"
 
     Returns a dict with keys: stock_id, title, destination, category, time_of_day.
-    Falls back to empty strings for any part that cannot be parsed.
     """
-    stem = path.stem  # e.g. AS323302793__Thai_traditional_boat__Phuket__beach__golden_hour
+    stem = path.stem
 
+    # Format 1: renamed by metadata.py — full metadata in filename
     m = _STOCK_ID_RE.match(stem)
-    stock_id = m.group(1) if m else ""
+    if m:
+        stock_id = m.group(1)
+        body = _STOCK_ID_RE.sub("", stem)
+        parts = [_deslugify(p) for p in body.split("__") if p]
+        return dict(
+            stock_id=stock_id,
+            title=parts[0] if parts else stem,
+            destination=parts[1] if len(parts) > 1 else "",
+            category=parts[2] if len(parts) > 2 else "",
+            time_of_day=parts[3] if len(parts) > 3 else "",
+        )
 
-    # Strip the AS{id}__ prefix then split on __
-    body = _STOCK_ID_RE.sub("", stem) if m else stem
-    parts = [_deslugify(p) for p in body.split("__") if p]
+    # Format 2: raw Adobe download name — extract stock_id for dedup, short preview as title
+    m = _ADOBE_RAW_RE.match(stem)
+    if m:
+        stock_id = m.group(1)
+        return dict(
+            stock_id=stock_id,
+            title=f"AdobeStock {stock_id}",
+            destination="",
+            category="",
+            time_of_day="",
+        )
 
-    title       = parts[0] if len(parts) > 0 else path.stem
-    destination = parts[1] if len(parts) > 1 else ""
-    category    = parts[2] if len(parts) > 2 else ""
-    time_of_day = parts[3] if len(parts) > 3 else ""
-
-    return dict(
-        stock_id=stock_id,
-        title=title,
-        destination=destination,
-        category=category,
-        time_of_day=time_of_day,
-    )
+    # Unknown format — no metadata available
+    return dict(stock_id="", title=stem, destination="", category="", time_of_day="")
 
 
 def _read_exif_metadata(path: Path) -> dict:
